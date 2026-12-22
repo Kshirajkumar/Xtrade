@@ -24,12 +24,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -50,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.local.AccountEntity
 import com.example.data.local.MistakeTagEntity
 import com.example.data.local.PlaybookEntity
 import com.example.data.local.TradeEntity
@@ -73,21 +87,37 @@ import java.io.File
 @Composable
 fun TradeEditorScreen(
     existing: TradeWithImages?,
+    accounts: List<AccountEntity>,
+    recentTrades: List<TradeWithImages> = emptyList(),
+    defaultAccountId: Long?,
     playbooks: List<PlaybookEntity>,
     mistakeTags: List<MistakeTagEntity>,
     currency: String,
+    onCreateAccount: (AccountEntity, (Long) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSave: (TradeEntity, List<Pair<Uri, String>>, List<TradeImageEntity>) -> Unit
 ) {
     val g = GlassTheme.colors
     val init = existing?.trade
+    var showQuickAccountDialog by remember { mutableStateOf(false) }
 
-    var assetClass by remember {
+    var selectedAccountId by remember {
         mutableStateOf(
-            init?.assetClass?.let { runCatching { AssetClass.valueOf(it) }.getOrNull() } ?: AssetClass.FOREX
+            init?.accountId
+                ?: defaultAccountId
+                ?: accounts.firstOrNull { it.isDefault }?.id
+                ?: accounts.firstOrNull()?.id
         )
     }
     var instrument by remember { mutableStateOf(init?.instrument ?: "EURUSD") }
+    var assetClass by remember {
+        mutableStateOf(
+            init?.assetClass?.let { runCatching { AssetClass.valueOf(it) }.getOrNull() }
+                ?: InstrumentCatalog.classifyAsset(init?.instrument ?: "EURUSD")
+        )
+    }
+    var pairSearchQuery by remember { mutableStateOf("") }
+    var isPairDropdownOpen by remember { mutableStateOf(false) }
     var direction by remember {
         mutableStateOf(
             init?.direction?.let { runCatching { TradeDirection.valueOf(it) }.getOrNull() } ?: TradeDirection.LONG
@@ -148,8 +178,33 @@ fun TradeEditorScreen(
     val entryTime = init?.entryTimeMillis ?: System.currentTimeMillis()
     val autoSession = ForexSessionEngine.detectSessionForTimestamp(entryTime)
 
-    val quickSymbols = remember(assetClass) {
-        InstrumentCatalog.all.filter { it.assetClass == assetClass }.take(8).map { it.symbol }
+    val mostTradedCounts = remember(recentTrades) {
+        recentTrades.groupingBy { InstrumentCatalog.normalizeSymbol(it.trade.instrument) }
+            .eachCount()
+    }
+    val popularDefaults = remember {
+        listOf("EURUSD", "XAUUSD", "GBPUSD", "USDJPY", "NAS100", "US30", "GBPJPY", "USDCAD")
+    }
+    val topPairs = remember(mostTradedCounts) {
+        val rankedUser = mostTradedCounts.entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+        (rankedUser + popularDefaults).distinct().take(6)
+    }
+    val pairSuggestions = remember(pairSearchQuery, topPairs, mostTradedCounts) {
+        val q = pairSearchQuery.trim().uppercase()
+        if (q.isEmpty()) {
+            topPairs
+        } else {
+            val catalogHits = InstrumentCatalog.all
+                .filter { it.symbol.contains(q, true) || it.displayName.contains(q, true) }
+                .sortedByDescending { mostTradedCounts[it.symbol] ?: 0 }
+                .map { it.symbol }
+            val userHits = mostTradedCounts.keys
+                .filter { it.contains(q, true) }
+                .sortedByDescending { mostTradedCounts[it] ?: 0 }
+            (userHits + catalogHits).distinct().take(6)
+        }
     }
     val emotions = listOf("Calm", "Focused", "Confident", "Anxious", "FOMO", "Frustrated", "Tired", "Revengeful")
     val timeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1")
@@ -203,11 +258,21 @@ fun TradeEditorScreen(
                             session = init?.session ?: autoSession.name,
                             timeframe = timeframe,
                             playbookName = playbookName,
+                            accountId = selectedAccountId,
+                            accountName = accounts.firstOrNull { it.id == selectedAccountId }?.name.orEmpty(),
                             preEmotion = preEmotion,
                             postEmotion = postEmotion,
                             mistakeTagsCsv = selectedMistakes.joinToString(", "),
                             ruleAdherenceScore = adherence.toInt(),
+                            checklistJson = init?.checklistJson.orEmpty(),
                             notes = notes.trim(),
+                            preTradeAnalysis = init?.preTradeAnalysis.orEmpty(),
+                            postTradeReview = init?.postTradeReview.orEmpty(),
+                            lessonsLearned = init?.lessonsLearned.orEmpty(),
+                            plannedRiskLeft = init?.plannedRiskLeft ?: 1.0,
+                            plannedRiskRight = init?.plannedRiskRight ?: 2.0,
+                            tradeRating = init?.tradeRating ?: 5.0f,
+                            customTagsCsv = init?.customTagsCsv.orEmpty(),
                             isClosed = true
                         )
                         onSave(saved, newImages.toList(), keepImages.toList())
@@ -255,41 +320,259 @@ fun TradeEditorScreen(
                     }
                 }
 
+                // Trading Account Assignment Card
+                LiquidGlassCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.AccountBalanceWallet, null, tint = g.accent, modifier = Modifier.size(18.dp))
+                            Text("Trading Account", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                        }
+                        LiquidGlassPill(
+                            label = "+ New Account",
+                            selected = false,
+                            onClick = { showQuickAccountDialog = true },
+                            tintColor = g.accent
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (accounts.isEmpty()) {
+                        Text(
+                            text = "No accounts yet. Tap + New Account to link this trade.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = g.textSecondary
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LiquidGlassPill(
+                                label = "Unassigned",
+                                selected = selectedAccountId == null,
+                                onClick = { selectedAccountId = null }
+                            )
+                            accounts.forEach { acc ->
+                                val col = accountColorForIndex(acc.colorIndex)
+                                LiquidGlassPill(
+                                    label = acc.name,
+                                    selected = selectedAccountId == acc.id,
+                                    onClick = { selectedAccountId = acc.id },
+                                    tintColor = col
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Market & Direction Card
                 LiquidGlassCard {
                     Text("Market & Execution", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
                     Spacer(Modifier.height(10.dp))
-                    LiquidGlassSegmentedControl(
-                        options = AssetClass.entries,
-                        selectedOption = assetClass,
-                        labelProvider = {
-                            when (it) {
-                                AssetClass.FOREX -> "Forex"
-                                AssetClass.COMMODITY -> "Gold/Cmdty"
-                                AssetClass.INDEX -> "Indices"
-                            }
-                        },
-                        onSelect = {
-                            assetClass = it
-                            if (init == null) instrument = InstrumentCatalog.all.first { s -> s.assetClass == it }.symbol
-                        }
-                    )
-                    Spacer(Modifier.height(10.dp))
+
+                    // Selected Pair Chip Row
+                    val selectedSpec = remember(instrument) { InstrumentCatalog.findSpec(instrument) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(g.surfaceInset)
+                            .border(0.8.dp, g.accent.copy(alpha = if (isPairDropdownOpen) 0.55f else 0.25f), RoundedCornerShape(12.dp))
+                            .clickable { isPairDropdownOpen = !isPairDropdownOpen }
+                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                            .testTag("selected_pair_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        quickSymbols.forEach { sym ->
-                            LiquidGlassPill(sym, instrument.equals(sym, true), { instrument = sym })
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SELECTED PAIR",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = g.textTertiary
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = instrument,
+                                    style = numericTextStyle(MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), g.tabularMono),
+                                    color = g.textPrimary
+                                )
+                                if (!selectedSpec.displayName.equals(instrument, ignoreCase = true)) {
+                                    Text(
+                                        text = selectedSpec.displayName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = g.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(g.accent.copy(alpha = if (g.isDark) 0.18f else 0.12f))
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (isPairDropdownOpen) "Done" else "Change",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = g.accent
+                            )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassField("Symbol", instrument, { instrument = it.uppercase() }, modifier = Modifier.weight(1f))
-                        GlassField("Lot Size", lotStr, { lotStr = it }, KeyboardType.Decimal, Modifier.weight(0.7f))
+
+                    Spacer(Modifier.height(8.dp))
+
+                    // Live Pair Search Input
+                    OutlinedTextField(
+                        value = pairSearchQuery,
+                        onValueChange = {
+                            pairSearchQuery = it.uppercase()
+                            isPairDropdownOpen = true
+                        },
+                        placeholder = {
+                            Text("Search pair (e.g. XAUUSD, EURUSD, NAS100)", color = g.textTertiary)
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Search, contentDescription = null, tint = g.textSecondary, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = if (pairSearchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { pairSearchQuery = "" }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = g.textSecondary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = g.accent,
+                            unfocusedBorderColor = g.borderSubtle,
+                            focusedContainerColor = g.surfaceInset,
+                            unfocusedContainerColor = g.surfaceInset,
+                            focusedTextColor = g.textPrimary,
+                            unfocusedTextColor = g.textPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pair_search_input")
+                    )
+
+                    // Compact Dropdown: Most Traded on top when empty, live search matches when typing
+                    AnimatedVisibility(
+                        visible = isPairDropdownOpen || pairSearchQuery.isNotBlank(),
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(g.surfaceSolid)
+                                .border(0.8.dp, g.borderSubtle, RoundedCornerShape(12.dp))
+                        ) {
+                            Text(
+                                text = if (pairSearchQuery.isBlank()) "MOST TRADED" else "MATCHES",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = g.textTertiary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                            HorizontalDivider(color = g.divider.copy(alpha = 0.6f), thickness = 0.6.dp)
+                            pairSuggestions.forEachIndexed { idx, sym ->
+                                val spec = InstrumentCatalog.findSpec(sym)
+                                val count = mostTradedCounts[sym] ?: 0
+                                val isSelected = instrument.equals(sym, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (isSelected) g.accent.copy(alpha = if (g.isDark) 0.14f else 0.08f) else Color.Transparent)
+                                        .clickable {
+                                            instrument = sym
+                                            assetClass = InstrumentCatalog.classifyAsset(sym)
+                                            pairSearchQuery = ""
+                                            isPairDropdownOpen = false
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = sym,
+                                            style = numericTextStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), g.tabularMono),
+                                            color = if (isSelected) g.accent else g.textPrimary
+                                        )
+                                        if (!spec.displayName.equals(sym, ignoreCase = true)) {
+                                            Text(
+                                                text = spec.displayName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = g.textTertiary
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (count > 0) {
+                                            Text(
+                                                text = "${count}×",
+                                                style = numericTextStyle(MaterialTheme.typography.labelSmall, g.tabularMono),
+                                                color = g.textSecondary
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Icon(Icons.Filled.Check, contentDescription = null, tint = g.accent, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                                if (idx < pairSuggestions.lastIndex) {
+                                    HorizontalDivider(color = g.divider.copy(alpha = 0.4f), thickness = 0.5.dp)
+                                }
+                            }
+                            val normalizedTyped = InstrumentCatalog.normalizeSymbol(pairSearchQuery)
+                            if (pairSearchQuery.isNotBlank() && pairSuggestions.none { it.equals(normalizedTyped, true) }) {
+                                HorizontalDivider(color = g.divider.copy(alpha = 0.6f), thickness = 0.6.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            instrument = normalizedTyped
+                                            assetClass = InstrumentCatalog.classifyAsset(normalizedTyped)
+                                            pairSearchQuery = ""
+                                            isPairDropdownOpen = false
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Use custom pair \"$normalizedTyped\"",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = g.accent
+                                    )
+                                    Icon(Icons.Filled.Add, contentDescription = null, tint = g.accent, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
                     }
+
+                    Spacer(Modifier.height(10.dp))
+                    GlassField("Lot Size", lotStr, { lotStr = it }, KeyboardType.Decimal, Modifier.fillMaxWidth())
                     Spacer(Modifier.height(10.dp))
                     LiquidGlassSegmentedControl(
                         options = TradeDirection.entries,
@@ -324,11 +607,9 @@ fun TradeEditorScreen(
                     }
                 }
 
-                // Chart Screenshots Card (Zero-Permission Android Photo Picker!)
+                // Chart Screenshots Card
                 LiquidGlassCard {
-                    Text("Chart Screenshots", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
-                    Spacer(Modifier.height(6.dp))
-                    Text("Attach HTF bias, entry trigger, management, and exit screenshots.", style = MaterialTheme.typography.bodySmall, color = g.textSecondary)
+                    Text("Screenshots", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
                     Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -482,6 +763,20 @@ fun TradeEditorScreen(
                 Spacer(Modifier.height(20.dp))
             }
         }
+    }
+
+    if (showQuickAccountDialog) {
+        AccountEditorDialog(
+            existing = null,
+            defaultIsFirst = accounts.isEmpty(),
+            onSave = { newAccount ->
+                onCreateAccount(newAccount) { newId ->
+                    selectedAccountId = newId
+                }
+                showQuickAccountDialog = false
+            },
+            onDismiss = { showQuickAccountDialog = false }
+        )
     }
 }
 

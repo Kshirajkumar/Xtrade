@@ -13,7 +13,8 @@ import androidx.room.Relation
         Index(value = ["ticketId"], unique = true),
         Index(value = ["entryTimeMillis"]),
         Index(value = ["instrument"]),
-        Index(value = ["session"])
+        Index(value = ["session"]),
+        Index(value = ["accountId"])
     ]
 )
 data class TradeEntity(
@@ -40,13 +41,40 @@ data class TradeEntity(
     val timeframe: String = "M15",
     val playbookId: Long? = null,
     val playbookName: String = "",
+    val accountId: Long? = null,
+    val accountName: String = "",
     val preEmotion: String = "Calm",
     val postEmotion: String = "Neutral",
     val mistakeTagsCsv: String = "",
     val ruleAdherenceScore: Int = 100, // 0..100
     val checklistJson: String = "",
     val notes: String = "",
+    val preTradeAnalysis: String = "",
+    val postTradeReview: String = "",
+    val lessonsLearned: String = "",
+    val plannedRiskLeft: Double = 1.0,
+    val plannedRiskRight: Double = 2.0,
+    val tradeRating: Float = 5.0f, // 1.0..10.0
+    val customTagsCsv: String = "",
     val isClosed: Boolean = true,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "accounts")
+data class AccountEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val broker: String = "",
+    val accountType: String = "LIVE", // LIVE, DEMO, FUNDED, PROP_EVAL
+    val currency: String = "USD",
+    val startingBalance: Double = 10000.0,
+    val defaultRiskPercent: Double = 1.0,
+    val maxDailyLossAmount: Double = 300.0,
+    val maxTradesPerDay: Int = 4,
+    val maxConsecutiveLosses: Int = 3,
+    val colorIndex: Int = 0,
+    val isDefault: Boolean = false,
+    val isArchived: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 

@@ -380,7 +380,7 @@ fun CalendarHeatmapGrid(
                             val intensity = (abs(cell.netPnl) / maxDailyAbs).toFloat().coerceIn(0.24f, 0.72f)
                             (if (cell.netPnl >= 0) g.profit else g.loss).copy(alpha = intensity)
                         } else {
-                            if (g.isDark) Color(0xFF14171F) else g.glassSurfaceSubtle
+                            g.surfaceInset
                         }
                         val borderCol = when {
                             isSelected -> g.accent
@@ -439,7 +439,7 @@ fun CalendarHeatmapGrid(
                     else -> g.loss
                 }
                 val weekBg = when {
-                    weekDays == 0 -> if (g.isDark) Color(0xFF14171F) else g.glassSurfaceSubtle
+                    weekDays == 0 -> g.surfaceInset
                     weekPnl >= 0 -> g.profit.copy(alpha = 0.14f)
                     else -> g.loss.copy(alpha = 0.14f)
                 }
@@ -486,7 +486,7 @@ fun CalendarHeatmapGrid(
         ) {
             CalendarLegendDot(g.profit, "Profitable Day")
             CalendarLegendDot(g.loss, "Losing Day")
-            CalendarLegendDot(if (g.isDark) Color(0xFF282D3A) else g.divider, "No Trades")
+            CalendarLegendDot(g.trackBg, "No Trades")
         }
     }
 }

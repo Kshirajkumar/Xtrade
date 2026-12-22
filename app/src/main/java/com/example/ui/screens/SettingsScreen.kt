@@ -22,10 +22,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
@@ -57,6 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.local.AccountEntity
 import com.example.data.local.MistakeTagEntity
 import com.example.data.local.PlaybookEntity
 import com.example.data.model.AccentPreset
@@ -75,6 +79,7 @@ import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.LiquidGlassSegmentedControl
 import com.example.ui.components.LiquidGlassSwitch
+import com.example.ui.components.XtradeTopBar
 import com.example.ui.theme.AccentColors
 import com.example.ui.theme.GlassTheme
 import com.example.ui.theme.numericTextStyle
@@ -83,11 +88,18 @@ import com.example.ui.util.Formatters
 @Composable
 fun SettingsScreen(
     prefs: AppPreferences,
+    accounts: List<AccountEntity>,
     biometricStatus: BiometricStatus,
     storageUsage: Pair<Long, Long>,
     keyRevision: Int,
     playbooks: List<PlaybookEntity>,
     mistakeTags: List<MistakeTagEntity>,
+    pinEnabled: Boolean = false,
+    onToggleTheme: () -> Unit = {},
+    onTogglePrivacy: () -> Unit = {},
+    onLockNow: () -> Unit = {},
+    onOpenAccounts: () -> Unit,
+    onReplayWalkthrough: () -> Unit,
     getMaskedKey: (AiProvider) -> String,
     onSaveApiKey: (AiProvider, String) -> Unit,
     onFetchModels: (AiProvider) -> Unit,
@@ -132,6 +144,9 @@ fun SettingsScreen(
     // Local draft inputs for BYO Keys & Trading Defaults
     var geminiKeyDraft by remember { mutableStateOf("") }
     var openRouterKeyDraft by remember { mutableStateOf("") }
+    var geminiModelDraft by remember(prefs.ai.geminiModel) { mutableStateOf(prefs.ai.geminiModel) }
+    var openRouterModelDraft by remember(prefs.ai.openRouterModel) { mutableStateOf(prefs.ai.openRouterModel) }
+    var lanModelDraft by remember(prefs.ai.localLanModel) { mutableStateOf(prefs.ai.localLanModel) }
     var lanUrlDraft by remember(prefs.ai.localLanUrl) { mutableStateOf(prefs.ai.localLanUrl) }
     var lanTokenDraft by remember { mutableStateOf("") }
 
@@ -150,9 +165,48 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Column {
-                Text("Settings", style = MaterialTheme.typography.displayMedium, color = g.textPrimary)
-                Text("Liquid Glass Engine, BYO AI Keys & Local Vault", style = MaterialTheme.typography.bodySmall, color = g.textSecondary)
+            XtradeTopBar(
+                title = "Settings",
+                subtitle = "Accounts, Appearance, BYO AI & Vault",
+                pinEnabled = pinEnabled,
+                onStartWalkthrough = onReplayWalkthrough,
+                onToggleTheme = onToggleTheme,
+                onTogglePrivacy = onTogglePrivacy,
+                onLockNow = onLockNow
+            )
+        }
+
+        // 0. TRADING ACCOUNTS & GUIDED APP TOUR
+        item {
+            LiquidGlassCard(elevated = true, accentTint = g.accent) {
+                SectionTitle(Icons.Filled.AccountBalanceWallet, "Accounts & Guide", g.accent)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (accounts.isEmpty()) "No accounts yet."
+                    else "${accounts.size} account${if (accounts.size == 1) "" else "s"} configured.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = g.textSecondary
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LiquidGlassButton(
+                        text = if (accounts.isEmpty()) "Create Account" else "Manage (${accounts.size})",
+                        leadingIcon = Icons.Filled.AccountBalanceWallet,
+                        onClick = onOpenAccounts,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_manage_accounts_button")
+                    )
+                    LiquidGlassButton(
+                        text = "App Tour",
+                        leadingIcon = Icons.Filled.Explore,
+                        primary = false,
+                        onClick = onReplayWalkthrough,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_replay_tour_button")
+                    )
+                }
             }
         }
 
@@ -258,17 +312,43 @@ fun SettingsScreen(
             }
         }
 
-        // 2. BYO AI ENGINE & ENCRYPTED API KEYS
+        // 2. AI ENGINE, MODELS & ENCRYPTED API KEYS
         item {
+            val activeModelNow = when (prefs.ai.activeProvider) {
+                AiProvider.GEMINI_BYO -> prefs.ai.geminiModel
+                AiProvider.OPENROUTER -> prefs.ai.openRouterModel
+                AiProvider.LOCAL_LAN -> prefs.ai.localLanModel.ifBlank { "Unset" }
+            }
             LiquidGlassCard(elevated = true) {
-                SectionTitle(Icons.Filled.Key, "AI Engine & BYO API Keys", g.accent)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Bring your own Gemini or OpenRouter API key. Keys are encrypted on-device via Android Keystore AES-256-GCM and never leave your phone except directly to the provider you choose.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = g.textSecondary
-                )
+                SectionTitle(Icons.Filled.Key, "AI Engine & Models", g.accent)
+                Spacer(Modifier.height(8.dp))
+
+                // Active Summary Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(g.surfaceInset)
+                        .border(0.75.dp, g.accent.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ACTIVE ENGINE", style = MaterialTheme.typography.labelSmall, color = g.textTertiary)
+                        Text(
+                            text = "${prefs.ai.activeProvider.shortLabel} · $activeModelNow",
+                            style = numericTextStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), g.tabularMono),
+                            color = g.accent,
+                            maxLines = 1
+                        )
+                    }
+                    Text("Encrypted", style = MaterialTheme.typography.labelSmall, color = g.profit)
+                }
+
                 Spacer(Modifier.height(12.dp))
+                Text("Default Provider", style = MaterialTheme.typography.labelLarge, color = g.textSecondary)
+                Spacer(Modifier.height(6.dp))
                 LiquidGlassSegmentedControl(
                     options = AiProvider.entries,
                     selectedOption = prefs.ai.activeProvider,
@@ -276,26 +356,37 @@ fun SettingsScreen(
                     onSelect = { prov -> onUpdateAi { it.copy(activeProvider = prov) } }
                 )
 
-                Spacer(Modifier.height(14.dp))
-                // Gemini BYO Key Block
-                Text("Google Gemini Key (AI Studio)", style = MaterialTheme.typography.labelLarge, color = g.textPrimary)
-                Text("Stored: $maskedGemini", style = numericTextStyle(MaterialTheme.typography.labelSmall, g.tabularMono), color = g.accent)
+                Spacer(Modifier.height(16.dp))
+                // Gemini BYO Block
+                Text("Google Gemini", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = g.textPrimary)
+                Text("Key: $maskedGemini", style = numericTextStyle(MaterialTheme.typography.labelSmall, g.tabularMono), color = g.textSecondary)
                 Spacer(Modifier.height(6.dp))
-                GlassField(
-                    label = "Paste Gemini API key (AIza…)",
-                    value = geminiKeyDraft,
-                    onValueChange = { geminiKeyDraft = it },
-                    isPassword = true
-                )
+                GlassField("Gemini API key (AIza…)", geminiKeyDraft, { geminiKeyDraft = it }, isPassword = true)
                 Spacer(Modifier.height(6.dp))
+                GlassField("Gemini Model ID", geminiModelDraft, { geminiModelDraft = it }, placeholder = "gemini-2.5-flash")
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash").forEach { m ->
+                        LiquidGlassPill(m, prefs.ai.geminiModel == m, {
+                            geminiModelDraft = m
+                            onUpdateAi { it.copy(geminiModel = m, activeProvider = AiProvider.GEMINI_BYO) }
+                        })
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LiquidGlassButton(
-                        text = "Save Key",
+                        text = "Save Gemini",
                         onClick = {
-                            onSaveApiKey(AiProvider.GEMINI_BYO, geminiKeyDraft)
-                            geminiKeyDraft = ""
+                            if (geminiKeyDraft.isNotBlank()) {
+                                onSaveApiKey(AiProvider.GEMINI_BYO, geminiKeyDraft)
+                                geminiKeyDraft = ""
+                            }
+                            onUpdateAi { it.copy(geminiModel = geminiModelDraft.trim().ifBlank { "gemini-2.5-flash" }) }
                         },
-                        enabled = geminiKeyDraft.isNotBlank(),
                         modifier = Modifier.weight(1f).testTag("save_gemini_key_button")
                     )
                     LiquidGlassButton(
@@ -310,26 +401,37 @@ fun SettingsScreen(
                     )
                 }
 
-                Spacer(Modifier.height(16.dp))
-                // OpenRouter BYO Key Block
-                Text("OpenRouter API Key", style = MaterialTheme.typography.labelLarge, color = g.textPrimary)
-                Text("Stored: $maskedOr", style = numericTextStyle(MaterialTheme.typography.labelSmall, g.tabularMono), color = g.accent)
+                Spacer(Modifier.height(18.dp))
+                // OpenRouter BYO Block
+                Text("OpenRouter", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = g.textPrimary)
+                Text("Key: $maskedOr", style = numericTextStyle(MaterialTheme.typography.labelSmall, g.tabularMono), color = g.textSecondary)
                 Spacer(Modifier.height(6.dp))
-                GlassField(
-                    label = "Paste OpenRouter key (sk-or-…)",
-                    value = openRouterKeyDraft,
-                    onValueChange = { openRouterKeyDraft = it },
-                    isPassword = true
-                )
+                GlassField("OpenRouter key (sk-or-…)", openRouterKeyDraft, { openRouterKeyDraft = it }, isPassword = true)
                 Spacer(Modifier.height(6.dp))
+                GlassField("OpenRouter Model ID", openRouterModelDraft, { openRouterModelDraft = it }, placeholder = "openrouter/auto")
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("openrouter/auto", "google/gemini-2.5-flash", "anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini").forEach { m ->
+                        LiquidGlassPill(m.substringAfter('/'), prefs.ai.openRouterModel == m, {
+                            openRouterModelDraft = m
+                            onUpdateAi { it.copy(openRouterModel = m, activeProvider = AiProvider.OPENROUTER) }
+                        })
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LiquidGlassButton(
-                        text = "Save Key",
+                        text = "Save OpenRouter",
                         onClick = {
-                            onSaveApiKey(AiProvider.OPENROUTER, openRouterKeyDraft)
-                            openRouterKeyDraft = ""
+                            if (openRouterKeyDraft.isNotBlank()) {
+                                onSaveApiKey(AiProvider.OPENROUTER, openRouterKeyDraft)
+                                openRouterKeyDraft = ""
+                            }
+                            onUpdateAi { it.copy(openRouterModel = openRouterModelDraft.trim().ifBlank { "openrouter/auto" }) }
                         },
-                        enabled = openRouterKeyDraft.isNotBlank(),
                         modifier = Modifier.weight(1f).testTag("save_openrouter_key_button")
                     )
                     LiquidGlassButton(
@@ -344,20 +446,22 @@ fun SettingsScreen(
                     )
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(18.dp))
                 // Local LAN Endpoint (Ollama / LM Studio)
-                Text("Local LAN Model Server (Optional)", style = MaterialTheme.typography.labelLarge, color = g.textPrimary)
+                Text("Local Server (Ollama / LM Studio)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = g.textPrimary)
                 Spacer(Modifier.height(6.dp))
-                GlassField("LAN Server URL", lanUrlDraft, { lanUrlDraft = it }, placeholder = "http://192.168.1.100:11434")
+                GlassField("Server URL", lanUrlDraft, { lanUrlDraft = it }, placeholder = "http://192.168.1.100:11434")
                 Spacer(Modifier.height(6.dp))
-                GlassField("Optional Bearer Token", lanTokenDraft, { lanTokenDraft = it }, isPassword = true)
+                GlassField("Local Model ID", lanModelDraft, { lanModelDraft = it }, placeholder = "llama3.2")
                 Spacer(Modifier.height(6.dp))
+                GlassField("Bearer Token (optional)", lanTokenDraft, { lanTokenDraft = it }, isPassword = true)
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LiquidGlassButton(
-                        text = "Save LAN",
+                        text = "Save Local",
                         primary = false,
                         onClick = {
-                            onUpdateAi { it.copy(localLanUrl = lanUrlDraft.trim()) }
+                            onUpdateAi { it.copy(localLanUrl = lanUrlDraft.trim(), localLanModel = lanModelDraft.trim()) }
                             if (lanTokenDraft.isNotBlank()) {
                                 onSaveApiKey(AiProvider.LOCAL_LAN, lanTokenDraft)
                                 lanTokenDraft = ""
@@ -369,18 +473,32 @@ fun SettingsScreen(
                         text = "Scan LAN",
                         leadingIcon = Icons.Filled.AutoAwesome,
                         onClick = {
-                            onUpdateAi { it.copy(activeProvider = AiProvider.LOCAL_LAN, localLanUrl = lanUrlDraft.trim()) }
+                            onUpdateAi { it.copy(activeProvider = AiProvider.LOCAL_LAN, localLanUrl = lanUrlDraft.trim(), localLanModel = lanModelDraft.trim()) }
                             onFetchModels(AiProvider.LOCAL_LAN)
                         },
                         modifier = Modifier.weight(1f)
                     )
                 }
 
-                Spacer(Modifier.height(12.dp))
-                SwitchRow("Attach Images to AI Coach", "Send selected chart screenshots for vision audit", prefs.ai.includeImages) { v ->
+                Spacer(Modifier.height(14.dp))
+                Text("Shared Context", style = MaterialTheme.typography.labelLarge, color = g.textSecondary)
+                Spacer(Modifier.height(4.dp))
+                SwitchRow("KPI Summary", "Win rate, PF, expectancy & drawdown", prefs.ai.includeKpiSummary) { v ->
+                    onUpdateAi { it.copy(includeKpiSummary = v) }
+                }
+                SwitchRow("Recent Trades", "Latest logged entries & P&L", prefs.ai.includeRecentTrades) { v ->
+                    onUpdateAi { it.copy(includeRecentTrades = v) }
+                }
+                SwitchRow("Mistake Tags", "Frequency & dollar cost of mistakes", prefs.ai.includeMistakes) { v ->
+                    onUpdateAi { it.copy(includeMistakes = v) }
+                }
+                SwitchRow("Session Breakdown", "Sydney, Tokyo, London & NY stats", prefs.ai.includeSessionStats) { v ->
+                    onUpdateAi { it.copy(includeSessionStats = v) }
+                }
+                SwitchRow("Chart Screenshots", "Send attached images for vision review", prefs.ai.includeImages) { v ->
                     onUpdateAi { it.copy(includeImages = v) }
                 }
-                SwitchRow("Include Written Journal Notes", "Share personal trade notes in coaching context", prefs.ai.includeNotes) { v ->
+                SwitchRow("Journal Notes", "Include written trade notes", prefs.ai.includeNotes) { v ->
                     onUpdateAi { it.copy(includeNotes = v) }
                 }
             }
@@ -483,7 +601,7 @@ fun SettingsScreen(
             LiquidGlassCard {
                 SectionTitle(Icons.Filled.Notifications, "Notifications & Pop-Ups", g.info)
                 Spacer(Modifier.height(8.dp))
-                SwitchRow("Master Notifications", "Allow all GlassLedger alerts", prefs.notifications.masterEnabled) { v ->
+                SwitchRow("Master Notifications", "Allow all Xtrade alerts", prefs.notifications.masterEnabled) { v ->
                     onUpdateNotif { it.copy(masterEnabled = v) }
                 }
                 SwitchRow("Forex Session Alerts", "London, NY, Tokyo & Sydney opens", prefs.notifications.sessionAlertsEnabled) { v ->

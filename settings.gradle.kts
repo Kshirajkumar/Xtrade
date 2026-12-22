@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "GlassLedger"
+rootProject.name = "Xtrade"
 
 include(":app")

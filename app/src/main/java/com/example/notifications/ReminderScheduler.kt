@@ -51,7 +51,7 @@ object ReminderScheduler {
                     when {
                         reminder.instrument != null && reminder.targetPrice != null ->
                             "Check ${reminder.instrument} near ${reminder.targetPrice}."
-                        else -> "Scheduled GlassLedger reminder."
+                        else -> "Scheduled Xtrade reminder."
                     }
                 }
             )
@@ -145,7 +145,7 @@ object ReminderScheduler {
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getLongExtra(ReminderScheduler.EXTRA_REMINDER_ID, 0L)
-        val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: "GlassLedger Alert"
+        val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: "Xtrade Alert"
         val body = intent.getStringExtra(ReminderScheduler.EXTRA_BODY) ?: "Scheduled reminder."
         val channel = intent.getStringExtra(ReminderScheduler.EXTRA_CHANNEL) ?: NotificationHelper.CHANNEL_ALARMS
 
@@ -207,7 +207,7 @@ class WeeklyDigestWorker(
             body = if (count > 0) {
                 "Open AI Coach to review your $count logged trades, biggest leaks, and next-week plan."
             } else {
-                "Log or import this week's trades in GlassLedger to generate your AI coaching audit."
+                "Log or import this week's trades in Xtrade to generate your AI coaching audit."
             }
         )
         return Result.success()

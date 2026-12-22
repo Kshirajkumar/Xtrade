@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,7 +29,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -46,7 +60,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.model.TradingDefaults
 import com.example.security.BiometricStatus
 import com.example.ui.components.LiquidGlassBackground
 import com.example.ui.components.LiquidGlassButton
@@ -58,20 +71,13 @@ import com.example.ui.theme.GlassTheme
 @Composable
 fun OnboardingScreen(
     biometricStatus: BiometricStatus,
-    onSaveTradingDefaults: (TradingDefaults) -> Unit,
     onSetupPin: (pin: String, enableBiometric: Boolean) -> Unit,
     onFinish: () -> Unit
 ) {
     val g = GlassTheme.colors
     var step by remember { mutableIntStateOf(0) }
 
-    var balanceStr by remember { mutableStateOf("10000") }
-    var currency by remember { mutableStateOf("USD") }
-    var riskPctStr by remember { mutableStateOf("1.0") }
-    var maxDailyLossStr by remember { mutableStateOf("300") }
-    var maxTradesStr by remember { mutableStateOf("4") }
-
-    var enablePin by remember { mutableStateOf(true) }
+    var enablePin by remember { mutableStateOf(false) }
     var pinLen by remember { mutableIntStateOf(4) }
     var pinInput by remember { mutableStateOf("") }
     var pinConfirm by remember { mutableStateOf("") }
@@ -101,23 +107,23 @@ fun OnboardingScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.glass_ledger_icon_1797927339822),
-                        contentDescription = "GlassLedger logo",
+                        contentDescription = "Xtrade logo",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(58.dp)
                             .clip(RoundedCornerShape(18.dp))
                             .border(1.dp, g.rimTopLeft, RoundedCornerShape(18.dp))
                     )
                     Column {
                         Text(
-                            text = "GlassLedger",
-                            style = MaterialTheme.typography.displayMedium,
+                            text = "Xtrade",
+                            style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
                             color = g.textPrimary
                         )
                         Text(
-                            text = "100% Local · Forex, Gold & Indices",
+                            text = "Private Trading Journal · Forex, Gold & Indices",
                             style = MaterialTheme.typography.bodySmall,
-                            color = g.accent
+                            color = g.textSecondary
                         )
                     }
                 }
@@ -138,82 +144,108 @@ fun OnboardingScreen(
                     }
                 }
 
-                AnimatedContent(targetState = step, label = "onboard_step") { currentStep ->
+                AnimatedContent(
+                    targetState = step,
+                    transitionSpec = {
+                        val forward = targetState >= initialState
+                        (fadeIn(tween(220)) + slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) {
+                            if (forward) it / 4 else -it / 4
+                        }) togetherWith (fadeOut(tween(160)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) {
+                            if (forward) -it / 4 else it / 4
+                        })
+                    },
+                    label = "onboard_step"
+                ) { currentStep ->
                     if (currentStep == 0) {
-                        LiquidGlassCard(elevated = true) {
+                        LiquidGlassCard(elevated = true, cornerRadius = 26.dp) {
                             Text(
-                                text = "Step 1 · Account Baseline",
-                                style = MaterialTheme.typography.titleLarge,
+                                text = "Private Trading Workspace",
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                                 color = g.textPrimary
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Powers drawdown %, expectancy, and daily risk guardrail alerts.",
+                                text = "Everything stays on your device with no pre-filled balances. Create your own Live, Demo, Funded, or Prop accounts anytime inside the app.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = g.textSecondary
                             )
                             Spacer(Modifier.height(16.dp))
 
-                            Text(
-                                text = "Base Currency",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = g.textSecondary
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            LiquidGlassSegmentedControl(
-                                options = listOf("USD", "EUR", "GBP", "INR"),
-                                selectedOption = currency,
-                                labelProvider = { it },
-                                onSelect = { currency = it }
-                            )
-
-                            Spacer(Modifier.height(14.dp))
-                            GlassField("Starting Balance", balanceStr, { balanceStr = it }, KeyboardType.Decimal)
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                GlassField("Default Risk %", riskPctStr, { riskPctStr = it }, KeyboardType.Decimal, Modifier.weight(1f))
-                                GlassField("Max Trades/Day", maxTradesStr, { maxTradesStr = it }, KeyboardType.Number, Modifier.weight(1f))
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                WelcomeFeatureRow(
+                                    icon = Icons.Filled.AccountBalanceWallet,
+                                    tint = Color(0xFF1E88FF),
+                                    title = "Multi-Account Journal",
+                                    desc = "Set up multiple accounts and tag every trade & MT4/MT5 import to its exact account."
+                                )
+                                WelcomeFeatureRow(
+                                    icon = Icons.Filled.Analytics,
+                                    tint = Color(0xFF22C55E),
+                                    title = "Deep Performance Analytics",
+                                    desc = "Equity curve, drawdown, daily calendar heatmap, and 30+ pro trading metrics."
+                                )
+                                WelcomeFeatureRow(
+                                    icon = Icons.Filled.AutoAwesome,
+                                    tint = Color(0xFFA855F7),
+                                    title = "BYO AI Performance Coach",
+                                    desc = "Use your own Gemini, OpenRouter, or Local LAN key with chart screenshot audits."
+                                )
+                                WelcomeFeatureRow(
+                                    icon = Icons.Filled.Schedule,
+                                    tint = Color(0xFFF59E0B),
+                                    title = "Forex Sessions & Risk Alerts",
+                                    desc = "DST-aware London, NY, Tokyo & Sydney clocks plus daily loss guardrail nudges."
+                                )
                             }
-                            Spacer(Modifier.height(10.dp))
-                            GlassField("Max Daily Loss ($currency)", maxDailyLossStr, { maxDailyLossStr = it }, KeyboardType.Decimal)
+
+                            Spacer(Modifier.height(16.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(g.accent.copy(alpha = 0.12f))
+                                    .border(0.75.dp, g.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.Explore, null, tint = g.accent, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "A quick interactive walkthrough will show you every page right after setup.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = g.accent
+                                    )
+                                }
+                            }
 
                             Spacer(Modifier.height(20.dp))
                             LiquidGlassButton(
-                                text = "Continue to Security",
+                                text = "Continue to Vault Lock",
                                 leadingIcon = Icons.AutoMirrored.Filled.ArrowForward,
-                                onClick = {
-                                    onSaveTradingDefaults(
-                                        TradingDefaults(
-                                            startingBalance = balanceStr.toDoubleOrNull()?.coerceAtLeast(100.0) ?: 10000.0,
-                                            baseCurrency = currency,
-                                            defaultRiskPercent = riskPctStr.toDoubleOrNull()?.coerceIn(0.1, 25.0) ?: 1.0,
-                                            maxDailyLossAmount = maxDailyLossStr.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 300.0,
-                                            maxTradesPerDay = maxTradesStr.toIntOrNull()?.coerceIn(1, 100) ?: 4
-                                        )
-                                    )
-                                    step = 1
-                                },
+                                onClick = { step = 1 },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("onboarding_next_button")
                             )
                         }
                     } else {
-                        LiquidGlassCard(elevated = true) {
+                        LiquidGlassCard(elevated = true, cornerRadius = 26.dp) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.Security, null, tint = g.accent, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Filled.Security, null, tint = g.accent, modifier = Modifier.size(22.dp))
                                 Text(
-                                    text = "Step 2 · App Vault Lock",
-                                    style = MaterialTheme.typography.titleLarge,
+                                    text = "Optional App Vault Lock",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                     color = g.textPrimary
                                 )
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Protect your journal with a separate PIN plus phone fingerprint/face unlock on every launch.",
+                                text = "Protect your journal with a separate PIN plus phone fingerprint/face unlock on every launch. You can also turn this on later in Settings.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = g.textSecondary
                             )
@@ -302,10 +334,11 @@ fun OnboardingScreen(
                                     text = "Back",
                                     primary = false,
                                     onClick = { step = 0 },
-                                    modifier = Modifier.weight(0.4f)
+                                    modifier = Modifier.weight(0.38f)
                                 )
                                 LiquidGlassButton(
-                                    text = "Enter GlassLedger",
+                                    text = "Start Exploring",
+                                    leadingIcon = Icons.Filled.Explore,
                                     onClick = {
                                         if (enablePin) {
                                             when {
@@ -321,7 +354,7 @@ fun OnboardingScreen(
                                         }
                                     },
                                     modifier = Modifier
-                                        .weight(0.6f)
+                                        .weight(0.62f)
                                         .testTag("onboarding_finish_button")
                                 )
                             }
@@ -329,6 +362,40 @@ fun OnboardingScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeFeatureRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    desc: String
+) {
+    val g = GlassTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(15.dp))
+            .background(g.glassSurfaceSubtle)
+            .border(0.7.dp, g.divider, RoundedCornerShape(15.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(tint.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = g.textPrimary)
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = g.textSecondary)
         }
     }
 }

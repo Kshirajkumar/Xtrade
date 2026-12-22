@@ -25,8 +25,11 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,10 +45,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.AccountEntity
 import com.example.data.local.TradeWithImages
-import com.example.data.model.AssetClass
 import com.example.data.model.DateRangePreset
 import com.example.data.model.OutcomeFilter
 import com.example.data.model.TradingDefaults
@@ -54,6 +58,7 @@ import com.example.domain.BreakdownStat
 import com.example.ui.components.GlassSectionHeader
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
+import com.example.ui.components.XtradeTopBar
 import com.example.ui.theme.GlassTheme
 import com.example.ui.theme.numericTextStyle
 import com.example.ui.util.Formatters
@@ -70,9 +75,16 @@ import kotlin.math.abs
 fun AnalyticsScreen(
     snapshot: AnalyticsSnapshot,
     trades: List<TradeWithImages>,
+    accounts: List<AccountEntity>,
     filter: AnalyticsFilterState,
     tradingDefaults: TradingDefaults,
+    pinEnabled: Boolean = false,
+    onStartWalkthrough: () -> Unit = {},
+    onToggleTheme: () -> Unit = {},
+    onTogglePrivacy: () -> Unit = {},
+    onLockNow: () -> Unit = {},
     onUpdateFilter: ((AnalyticsFilterState) -> AnalyticsFilterState) -> Unit,
+    onOpenAccounts: () -> Unit,
     onOpenTradeDetail: (Long) -> Unit,
     onDrillDownDate: (LocalDate) -> Unit
 ) {
@@ -82,7 +94,15 @@ fun AnalyticsScreen(
     var activeMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedCalendarDay by remember { mutableStateOf<LocalDate?>(null) }
     var breakdownTab by remember { mutableStateOf("Session") }
-    val cur = tradingDefaults.baseCurrency
+    val selectedAccount = remember(accounts, filter.accountId) {
+        accounts.firstOrNull { it.id == filter.accountId }
+    }
+    val accountColorMap = remember(accounts) {
+        accounts.associate { it.id to accountColorForIndex(it.colorIndex) }
+    }
+    val cur = selectedAccount?.currency
+        ?: accounts.firstOrNull { it.isDefault }?.currency
+        ?: tradingDefaults.baseCurrency
     val zone = remember(tradingDefaults.displayTimezone) {
         try {
             ZoneId.of(tradingDefaults.displayTimezone)
@@ -91,10 +111,11 @@ fun AnalyticsScreen(
         }
     }
 
-    val dayTrades = remember(trades, selectedCalendarDay, zone) {
+    val dayTrades = remember(trades, selectedCalendarDay, filter.accountId, zone) {
         val d = selectedCalendarDay ?: return@remember emptyList()
         trades.filter { twi ->
-            Instant.ofEpochMilli(twi.trade.entryTimeMillis).atZone(zone).toLocalDate() == d
+            (filter.accountId == null || twi.trade.accountId == filter.accountId) &&
+                Instant.ofEpochMilli(twi.trade.entryTimeMillis).atZone(zone).toLocalDate() == d
         }
     }
 
@@ -105,107 +126,281 @@ fun AnalyticsScreen(
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Header
+        // 1. Unified Top Navigation Bar
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(horizontal = 2.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ShowChart,
-                    contentDescription = null,
-                    tint = g.accent,
-                    modifier = Modifier.size(26.dp)
-                )
-                Column {
-                    Text(
-                        text = "Performance Analytics",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = g.textPrimary
-                    )
-                    Text(
-                        text = "${snapshot.totalTrades} closed trades · ${filter.dateRange.label} window",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = g.textSecondary
-                    )
-                }
-            }
+            XtradeTopBar(
+                title = "Analytics",
+                subtitle = "${snapshot.totalTrades} closed trades · ${filter.dateRange.label} window",
+                pinEnabled = pinEnabled,
+                onStartWalkthrough = onStartWalkthrough,
+                onToggleTheme = onToggleTheme,
+                onTogglePrivacy = onTogglePrivacy,
+                onLockNow = onLockNow
+            )
         }
 
-        // 2. Date Range & Outcome Filter Bars (matching Screenshot 3)
+        // 2. Four Structured Dropdown Filter Selectors (2x2 Grid)
         item {
+            var periodMenu by remember { mutableStateOf(false) }
+            var outcomeMenu by remember { mutableStateOf(false) }
+            var accountMenu by remember { mutableStateOf(false) }
+            var directionMenu by remember { mutableStateOf(false) }
+
+            val hasActiveFilters = filter.dateRange != DateRangePreset.D30 ||
+                filter.outcome != OutcomeFilter.ALL ||
+                filter.accountId != null ||
+                filter.direction != null
+
+            val accountLabel = selectedAccount?.name ?: "All Accounts"
+            val directionLabel = when (filter.direction) {
+                "LONG" -> "Long Only"
+                "SHORT" -> "Short Only"
+                else -> "All Sides"
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (g.isDark) Color(0xFF0E1016) else g.glassSurfaceSubtle)
-                        .border(0.7.dp, g.divider, RoundedCornerShape(14.dp))
-                        .horizontalScroll(rememberScrollState())
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    DateRangePreset.entries.forEach { preset ->
-                        FilterBarTab(
-                            label = preset.label,
-                            selected = filter.dateRange == preset,
+                    // Dropdown 1: Period
+                    Box(modifier = Modifier.weight(1f)) {
+                        AnalyticsDropdownTrigger(
+                            label = "PERIOD",
+                            value = filter.dateRange.label,
+                            isActive = filter.dateRange != DateRangePreset.D30,
                             activeColor = g.accent,
-                            onClick = { onUpdateFilter { it.copy(dateRange = preset) } }
+                            onClick = { periodMenu = true },
+                            modifier = Modifier.testTag("filter_period_dropdown")
                         )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (g.isDark) Color(0xFF0E1016) else g.glassSurfaceSubtle)
-                        .border(0.7.dp, g.divider, RoundedCornerShape(14.dp))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    OutcomeFilter.entries.forEach { out ->
-                        val icon = when (out) {
-                            OutcomeFilter.ALL -> null
-                            OutcomeFilter.WINNERS -> Icons.Filled.Check
-                            OutcomeFilter.LOSERS -> Icons.Filled.Close
+                        DropdownMenu(
+                            expanded = periodMenu,
+                            onDismissRequest = { periodMenu = false },
+                            modifier = Modifier.background(g.surfaceSolid)
+                        ) {
+                            DateRangePreset.entries.forEach { preset ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = preset.label,
+                                            color = if (filter.dateRange == preset) g.accent else g.textPrimary,
+                                            fontWeight = if (filter.dateRange == preset) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    trailingIcon = if (filter.dateRange == preset) {
+                                        { Icon(Icons.Filled.Check, null, tint = g.accent, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        onUpdateFilter { it.copy(dateRange = preset) }
+                                        periodMenu = false
+                                    }
+                                )
+                            }
                         }
-                        val tint = when (out) {
-                            OutcomeFilter.ALL -> g.accent
+                    }
+
+                    // Dropdown 2: Outcome
+                    Box(modifier = Modifier.weight(1f)) {
+                        val outcomeTint = when (filter.outcome) {
                             OutcomeFilter.WINNERS -> g.profit
                             OutcomeFilter.LOSERS -> g.loss
+                            OutcomeFilter.ALL -> g.accent
                         }
-                        FilterBarTab(
-                            label = out.label,
-                            selected = filter.outcome == out,
-                            activeColor = tint,
-                            leadingIcon = icon,
-                            onClick = { onUpdateFilter { it.copy(outcome = out) } },
-                            modifier = Modifier.weight(1f)
+                        AnalyticsDropdownTrigger(
+                            label = "OUTCOME",
+                            value = filter.outcome.label,
+                            isActive = filter.outcome != OutcomeFilter.ALL,
+                            activeColor = outcomeTint,
+                            onClick = { outcomeMenu = true },
+                            modifier = Modifier.testTag("filter_outcome_dropdown")
                         )
+                        DropdownMenu(
+                            expanded = outcomeMenu,
+                            onDismissRequest = { outcomeMenu = false },
+                            modifier = Modifier.background(g.surfaceSolid)
+                        ) {
+                            OutcomeFilter.entries.forEach { out ->
+                                val col = when (out) {
+                                    OutcomeFilter.WINNERS -> g.profit
+                                    OutcomeFilter.LOSERS -> g.loss
+                                    OutcomeFilter.ALL -> g.accent
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = out.label,
+                                            color = if (filter.outcome == out) col else g.textPrimary,
+                                            fontWeight = if (filter.outcome == out) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    trailingIcon = if (filter.outcome == out) {
+                                        { Icon(Icons.Filled.Check, null, tint = col, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        onUpdateFilter { it.copy(outcome = out) }
+                                        outcomeMenu = false
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
 
-                // Compact asset & direction pills
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    LiquidGlassPill("All Assets", filter.assetClass == null, {
-                        onUpdateFilter { it.copy(assetClass = null) }
-                    })
-                    AssetClass.entries.forEach { ac ->
-                        LiquidGlassPill(ac.label, filter.assetClass == ac, {
-                            onUpdateFilter { it.copy(assetClass = if (it.assetClass == ac) null else ac) }
-                        })
+                    // Dropdown 3: Account
+                    Box(modifier = Modifier.weight(1f)) {
+                        val accTint = selectedAccount?.let { accountColorForIndex(it.colorIndex) } ?: g.accent
+                        AnalyticsDropdownTrigger(
+                            label = "ACCOUNT",
+                            value = accountLabel,
+                            isActive = filter.accountId != null,
+                            activeColor = accTint,
+                            dotColor = selectedAccount?.let { accountColorForIndex(it.colorIndex) },
+                            onClick = { accountMenu = true },
+                            modifier = Modifier.testTag("filter_account_dropdown")
+                        )
+                        DropdownMenu(
+                            expanded = accountMenu,
+                            onDismissRequest = { accountMenu = false },
+                            modifier = Modifier.background(g.surfaceSolid)
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "All Accounts",
+                                        color = if (filter.accountId == null) g.accent else g.textPrimary,
+                                        fontWeight = if (filter.accountId == null) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                trailingIcon = if (filter.accountId == null) {
+                                    { Icon(Icons.Filled.Check, null, tint = g.accent, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = {
+                                    onUpdateFilter { it.copy(accountId = null) }
+                                    accountMenu = false
+                                }
+                            )
+                            accounts.forEach { acc ->
+                                val col = accountColorForIndex(acc.colorIndex)
+                                val isSel = filter.accountId == acc.id
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(9.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(col)
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = acc.name,
+                                            color = if (isSel) col else g.textPrimary,
+                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    trailingIcon = if (isSel) {
+                                        { Icon(Icons.Filled.Check, null, tint = col, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        onUpdateFilter { it.copy(accountId = acc.id) }
+                                        accountMenu = false
+                                    }
+                                )
+                            }
+                            HorizontalDivider(color = g.divider.copy(alpha = 0.6f))
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Manage Accounts…",
+                                        color = g.accent,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                onClick = {
+                                    accountMenu = false
+                                    onOpenAccounts()
+                                }
+                            )
+                        }
                     }
-                    LiquidGlassPill("Long", filter.direction == "LONG", {
-                        onUpdateFilter { it.copy(direction = if (it.direction == "LONG") null else "LONG") }
-                    }, tintColor = g.profit)
-                    LiquidGlassPill("Short", filter.direction == "SHORT", {
-                        onUpdateFilter { it.copy(direction = if (it.direction == "SHORT") null else "SHORT") }
-                    }, tintColor = g.loss)
+
+                    // Dropdown 4: Direction
+                    Box(modifier = Modifier.weight(1f)) {
+                        val dirTint = when (filter.direction) {
+                            "LONG" -> g.profit
+                            "SHORT" -> g.loss
+                            else -> g.accent
+                        }
+                        AnalyticsDropdownTrigger(
+                            label = "DIRECTION",
+                            value = directionLabel,
+                            isActive = filter.direction != null,
+                            activeColor = dirTint,
+                            onClick = { directionMenu = true },
+                            modifier = Modifier.testTag("filter_direction_dropdown")
+                        )
+                        DropdownMenu(
+                            expanded = directionMenu,
+                            onDismissRequest = { directionMenu = false },
+                            modifier = Modifier.background(g.surfaceSolid)
+                        ) {
+                            listOf(null to "All Sides", "LONG" to "Long Only", "SHORT" to "Short Only").forEach { (key, label) ->
+                                val col = when (key) {
+                                    "LONG" -> g.profit
+                                    "SHORT" -> g.loss
+                                    else -> g.accent
+                                }
+                                val isSel = filter.direction == key
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = label,
+                                            color = if (isSel) col else g.textPrimary,
+                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    trailingIcon = if (isSel) {
+                                        { Icon(Icons.Filled.Check, null, tint = col, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        onUpdateFilter { it.copy(direction = key) }
+                                        directionMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (hasActiveFilters) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            text = "Reset filters",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = g.accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onUpdateFilter {
+                                        it.copy(
+                                            dateRange = DateRangePreset.D30,
+                                            outcome = OutcomeFilter.ALL,
+                                            accountId = null,
+                                            direction = null,
+                                            assetClass = null
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }
@@ -317,8 +512,8 @@ fun AnalyticsScreen(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (g.isDark) Color(0xFF0A0C10) else g.glassSurfaceSubtle)
-                                .border(0.6.dp, g.divider, RoundedCornerShape(10.dp))
+                                .background(g.surfaceInset)
+                                .border(0.75.dp, g.borderSubtle, RoundedCornerShape(10.dp))
                                 .padding(3.dp),
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
@@ -387,24 +582,46 @@ fun AnalyticsScreen(
             }
         }
 
-        // 5. Win / Loss Distribution
+        // 5. Risk & Consistency Profile
+        item {
+            RiskConsistencyCard(snapshot = snapshot, currency = cur)
+        }
+
+        // 6. Win / Loss Distribution
         item {
             WinLossDistributionCard(snapshot = snapshot, currency = cur)
         }
 
-        // 6. Long vs Short
+        // 7. Long vs Short
         item {
             LongVsShortCard(snapshot = snapshot, currency = cur)
         }
 
-        // 7. Day Performance (Mon–Sun diverging horizontal bars)
+        // 8. Session Edge
+        if (snapshot.totalTrades > 0) {
+            item {
+                SessionEdgeCard(sessions = snapshot.bySession, currency = cur)
+            }
+        }
+
+        // 9. Day Performance (Mon–Sun diverging horizontal bars)
         item {
             DayPerformanceCard(days = snapshot.byDayOfWeek, currency = cur)
         }
 
-        // 8. Top Symbols
+        // 10. Top Symbols
         item {
             TopSymbolsCard(symbols = snapshot.byInstrument, currency = cur)
+        }
+
+        // 11. Fee & Cost Drag + Execution Discipline
+        if (snapshot.totalTrades > 0) {
+            item {
+                FeeDragCard(snapshot = snapshot, currency = cur)
+            }
+            item {
+                ExecutionDisciplineCard(snapshot = snapshot, currency = cur)
+            }
         }
 
         // 9. Trading Calendar with WEEKLY column & legend (matching Screenshot 2!)
@@ -423,16 +640,9 @@ fun AnalyticsScreen(
                         Icon(Icons.Filled.CalendarMonth, null, tint = g.accent, modifier = Modifier.size(18.dp))
                         Column {
                             Text(
-                                "Trading Calendar",
+                                "Calendar",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = g.textPrimary
-                            )
-                            Text(
-                                "Daily P&L heatmap — tap a day to see its trades",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = g.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -468,6 +678,7 @@ fun AnalyticsScreen(
             DayTradesCard(
                 selectedDate = selectedCalendarDay,
                 dayTrades = dayTrades,
+                accountColors = accountColorMap,
                 currency = cur,
                 onOpenTradeDetail = onOpenTradeDetail,
                 onOpenInJournal = onDrillDownDate
@@ -498,7 +709,6 @@ fun AnalyticsScreen(
             item {
                 LiquidGlassCard(cornerRadius = 18.dp) {
                     Text("R-Multiple Distribution", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
-                    Text("Spot whether you cut winners early or let losers run past -1R.", style = MaterialTheme.typography.bodySmall, color = g.textSecondary)
                     Spacer(Modifier.height(12.dp))
                     RHistogramChart(buckets = snapshot.rHistogram)
                 }
@@ -508,8 +718,7 @@ fun AnalyticsScreen(
         if (snapshot.hourDayMatrix.isNotEmpty()) {
             item {
                 LiquidGlassCard(cornerRadius = 18.dp) {
-                    Text("Day × Hour Edge Matrix", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
-                    Text("Highlighted cells reveal your strongest execution windows.", style = MaterialTheme.typography.bodySmall, color = g.textSecondary)
+                    Text("Day × Hour Matrix", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
                     Spacer(Modifier.height(12.dp))
                     DayHourMatrixGrid(matrix = snapshot.hourDayMatrix)
                 }
@@ -559,44 +768,66 @@ fun AnalyticsScreen(
 }
 
 @Composable
-private fun FilterBarTab(
+private fun AnalyticsDropdownTrigger(
     label: String,
-    selected: Boolean,
+    value: String,
+    isActive: Boolean,
     activeColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    dotColor: Color? = null
 ) {
     val g = GlassTheme.colors
-    Box(
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) activeColor else Color.Transparent)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isActive) activeColor.copy(alpha = if (g.isDark) 0.14f else 0.08f) else g.surfaceSolid)
+            .border(
+                width = 0.85.dp,
+                color = if (isActive) activeColor.copy(alpha = 0.45f) else g.borderSubtle,
+                shape = RoundedCornerShape(14.dp)
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = if (selected) Color.White else g.textSecondary,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (selected) Color.White else g.textSecondary,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.55.sp),
+                color = if (isActive) activeColor else g.textTertiary,
                 maxLines = 1
             )
+            Spacer(Modifier.height(1.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (dotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(dotColor)
+                    )
+                }
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = g.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
+        Icon(
+            imageVector = Icons.Filled.KeyboardArrowDown,
+            contentDescription = null,
+            tint = if (isActive) activeColor else g.textSecondary,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 

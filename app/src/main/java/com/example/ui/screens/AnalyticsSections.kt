@@ -123,7 +123,7 @@ fun WinLossDistributionCard(
                 .fillMaxWidth()
                 .height(30.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (g.isDark) Color(0xFF171A23) else g.divider.copy(alpha = 0.45f)),
+                .background(g.trackBg),
             contentAlignment = Alignment.Center
         ) {
             if (totalWL == 0) {
@@ -207,8 +207,8 @@ private fun DistributionStatTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (g.isDark) Color(0xFF0A0C10) else g.glassSurfaceSubtle)
-            .border(0.6.dp, g.divider, RoundedCornerShape(10.dp))
+            .background(g.surfaceInset)
+            .border(0.75.dp, g.borderSubtle, RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 10.dp)
     ) {
         Text(
@@ -294,8 +294,8 @@ private fun DirectionSummaryRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (g.isDark) Color(0xFF0A0C10) else g.glassSurfaceSubtle)
-            .border(0.6.dp, g.divider, RoundedCornerShape(10.dp))
+            .background(g.surfaceInset)
+            .border(0.75.dp, g.borderSubtle, RoundedCornerShape(10.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -409,6 +409,7 @@ fun TopSymbolsCard(
 fun DayTradesCard(
     selectedDate: LocalDate?,
     dayTrades: List<TradeWithImages>,
+    accountColors: Map<Long, Color> = emptyMap(),
     currency: String,
     onOpenTradeDetail: (Long) -> Unit,
     onOpenInJournal: (LocalDate) -> Unit
@@ -460,8 +461,8 @@ fun DayTradesCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (g.isDark) Color(0xFF0A0C10) else g.glassSurfaceSubtle)
-                            .border(0.6.dp, g.divider, RoundedCornerShape(10.dp))
+                            .background(g.surfaceInset)
+                            .border(0.75.dp, g.borderSubtle, RoundedCornerShape(10.dp))
                             .clickable { onOpenTradeDetail(t.id) }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -475,6 +476,9 @@ fun DayTradesCard(
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                                     color = if (t.direction == "LONG") g.profit else g.loss
                                 )
+                                if (t.accountName.isNotBlank()) {
+                                    SmallGlassChip(t.accountName, t.accountId?.let { accountColors[it] } ?: g.accentSecondary)
+                                }
                             }
                             Text(
                                 text = "${t.lotSize} lots · ${t.session.replace('_', ' ')}",
@@ -540,8 +544,8 @@ fun YourStatsCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (g.isDark) Color(0xFF0A0C10) else g.glassSurfaceSubtle)
-                .border(0.6.dp, g.divider, RoundedCornerShape(12.dp))
+                .background(g.surfaceInset)
+                .border(0.75.dp, g.borderSubtle, RoundedCornerShape(12.dp))
                 .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -667,3 +671,359 @@ private fun MonthHighlightCell(
         )
     }
 }
+
+@Composable
+fun RiskConsistencyCard(
+    snapshot: AnalyticsSnapshot,
+    currency: String
+) {
+    val g = GlassTheme.colors
+    LiquidGlassCard(cornerRadius = 18.dp) {
+        CardHeaderRow(
+            icon = Icons.AutoMirrored.Filled.TrendingDown,
+            title = "Risk & Consistency",
+            tint = g.accent
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RiskMetricTile(
+                label = "MAX DRAWDOWN",
+                value = Formatters.money(-snapshot.maxDrawdownAmount, currency, masked = g.privacyBlurBalances),
+                sub = "${"%.1f".format(snapshot.maxDrawdownPct)}% peak",
+                color = if (snapshot.maxDrawdownAmount > 0) g.loss else g.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            RiskMetricTile(
+                label = "RECOVERY FACTOR",
+                value = if (snapshot.totalTrades == 0) "—" else "%.2f".format(snapshot.recoveryFactor),
+                sub = "Net ÷ Max DD",
+                color = when {
+                    snapshot.recoveryFactor >= 2.0 -> g.profit
+                    snapshot.recoveryFactor >= 1.0 -> g.accent
+                    snapshot.totalTrades == 0 -> g.textPrimary
+                    else -> g.warning
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RiskMetricTile(
+                label = "SHARPE RATIO",
+                value = if (snapshot.totalTrades < 2) "—" else "%.2f".format(snapshot.riskSharpeRatio),
+                sub = "Return consistency",
+                color = when {
+                    snapshot.totalTrades < 2 -> g.textPrimary
+                    snapshot.riskSharpeRatio >= 1.5 -> g.profit
+                    snapshot.riskSharpeRatio >= 0.5 -> g.accent
+                    else -> g.loss
+                },
+                modifier = Modifier.weight(1f)
+            )
+            RiskMetricTile(
+                label = "EXPECTANCY (R)",
+                value = if (snapshot.totalTrades == 0) "—" else Formatters.rMultiple(snapshot.expectancyR),
+                sub = "Total ${Formatters.rMultiple(snapshot.totalR)}",
+                color = if (snapshot.expectancyR >= 0) g.profit else g.loss,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RiskMetricTile(
+    label: String,
+    value: String,
+    sub: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val g = GlassTheme.colors
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(g.surfaceInset)
+            .border(0.75.dp, g.borderSubtle, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.45.sp),
+            color = g.textTertiary,
+            maxLines = 1
+        )
+        Text(
+            text = value,
+            style = numericTextStyle(MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), g.tabularMono),
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = sub,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = g.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun SessionEdgeCard(
+    sessions: List<BreakdownStat>,
+    currency: String
+) {
+    val g = GlassTheme.colors
+    LiquidGlassCard(cornerRadius = 18.dp) {
+        CardHeaderRow(
+            icon = Icons.Filled.CalendarToday,
+            title = "Session Edge",
+            tint = g.accent
+        )
+        Spacer(Modifier.height(12.dp))
+        if (sessions.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("No session data", style = MaterialTheme.typography.bodySmall, color = g.textTertiary)
+            }
+        } else {
+            val maxAbs = sessions.maxOfOrNull { abs(it.netPnl) }?.takeIf { it > 0.01 } ?: 1.0
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                sessions.forEach { st ->
+                    val col = if (st.netPnl >= 0) g.profit else g.loss
+                    val frac = (abs(st.netPnl) / maxAbs).toFloat().coerceIn(0.05f, 1f)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = st.label,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = g.textPrimary
+                                )
+                                Text(
+                                    text = "${st.trades}t · ${Formatters.percent(st.winRate, 0)} WR",
+                                    style = numericTextStyle(MaterialTheme.typography.labelSmall, g.tabularMono),
+                                    color = g.textSecondary
+                                )
+                            }
+                            Text(
+                                text = Formatters.money(st.netPnl, currency, signed = true, masked = g.privacyBlurBalances),
+                                style = numericTextStyle(MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), g.tabularMono),
+                                color = col
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(g.trackBg)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(frac)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(col)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FeeDragCard(
+    snapshot: AnalyticsSnapshot,
+    currency: String
+) {
+    val g = GlassTheme.colors
+    val grossPos = snapshot.grossProfit.coerceAtLeast(0.0)
+    val totalCosts = snapshot.totalCommissions + abs(snapshot.totalSwap.coerceAtMost(0.0))
+    val dragPct = if (grossPos > 0.01) (totalCosts / grossPos * 100.0).coerceIn(0.0, 100.0) else 0.0
+
+    LiquidGlassCard(cornerRadius = 18.dp) {
+        CardHeaderRow(
+            icon = Icons.AutoMirrored.Filled.CompareArrows,
+            title = "Cost & Fee Drag",
+            tint = if (dragPct >= 20.0) g.warning else g.accent,
+            trailing = {
+                Text(
+                    text = if (grossPos > 0.01) "${"%.1f".format(dragPct)}% of gross" else "—",
+                    style = numericTextStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), g.tabularMono),
+                    color = if (dragPct >= 20.0) g.warning else g.textSecondary
+                )
+            }
+        )
+        Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(g.trackBg)
+        ) {
+            if (dragPct > 0.0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth((dragPct / 100.0).toFloat().coerceIn(0.03f, 1f))
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (dragPct >= 20.0) g.warning else g.accent)
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RiskMetricTile(
+                label = "COMMISSIONS",
+                value = Formatters.money(-snapshot.totalCommissions, currency, masked = g.privacyBlurBalances),
+                sub = "Broker fees",
+                color = if (snapshot.totalCommissions > 0) g.loss else g.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            RiskMetricTile(
+                label = "SWAP",
+                value = Formatters.money(snapshot.totalSwap, currency, signed = true, masked = g.privacyBlurBalances),
+                sub = "Overnight carry",
+                color = if (snapshot.totalSwap < 0) g.loss else if (snapshot.totalSwap > 0) g.profit else g.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+fun ExecutionDisciplineCard(
+    snapshot: AnalyticsSnapshot,
+    currency: String
+) {
+    val g = GlassTheme.colors
+    val adherence = snapshot.avgAdherence.coerceIn(0.0, 100.0)
+    val adherenceCol = when {
+        adherence >= 85.0 -> g.profit
+        adherence >= 65.0 -> g.accent
+        else -> g.warning
+    }
+
+    LiquidGlassCard(cornerRadius = 18.dp) {
+        CardHeaderRow(
+            icon = Icons.Filled.EmojiEvents,
+            title = "Execution Discipline",
+            tint = adherenceCol,
+            trailing = {
+                Text(
+                    text = "${"%.0f".format(adherence)}% avg",
+                    style = numericTextStyle(MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), g.tabularMono),
+                    color = adherenceCol
+                )
+            }
+        )
+        Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(g.trackBg)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth((adherence / 100.0).toFloat().coerceIn(0.02f, 1f))
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(adherenceCol)
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            snapshot.byAdherenceTier.forEach { st ->
+                val col = if (st.netPnl >= 0) g.profit else g.loss
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(g.surfaceInset)
+                        .border(0.75.dp, g.borderSubtle, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = st.label,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = g.textPrimary
+                        )
+                        Text(
+                            text = "${st.trades} trades · ${Formatters.percent(st.winRate, 0)} WR",
+                            style = numericTextStyle(MaterialTheme.typography.labelSmall, g.tabularMono),
+                            color = g.textSecondary
+                        )
+                    }
+                    Text(
+                        text = Formatters.money(st.netPnl, currency, signed = true, masked = g.privacyBlurBalances),
+                        style = numericTextStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), g.tabularMono),
+                        color = col
+                    )
+                }
+            }
+            snapshot.byMistake.firstOrNull()?.let { topLeak ->
+                if (topLeak.netPnl < 0) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(g.loss.copy(alpha = if (g.isDark) 0.14f else 0.08f))
+                            .border(0.75.dp, g.loss.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "TOP LEAK",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.5.sp),
+                                color = g.loss
+                            )
+                            Text(
+                                text = "${topLeak.label} (${topLeak.trades}×)",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = g.textPrimary
+                            )
+                        }
+                        Text(
+                            text = Formatters.money(topLeak.netPnl, currency, signed = true, masked = g.privacyBlurBalances),
+                            style = numericTextStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), g.tabularMono),
+                            color = g.loss
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

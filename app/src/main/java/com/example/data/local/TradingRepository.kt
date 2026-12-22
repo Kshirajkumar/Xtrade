@@ -19,6 +19,7 @@ class TradingRepository(
         get() = File(context.filesDir, "charts").apply { if (!exists()) mkdirs() }
 
     val tradesWithImages: Flow<List<TradeWithImages>> = db.tradeDao().observeAllTradesWithImages()
+    val accounts: Flow<List<AccountEntity>> = db.accountDao().observeAll()
     val playbooks: Flow<List<PlaybookEntity>> = db.playbookDao().observeAll()
     val mistakeTags: Flow<List<MistakeTagEntity>> = db.mistakeTagDao().observeAll()
     val reminders: Flow<List<ReminderEntity>> = db.reminderDao().observeAll()
@@ -30,6 +31,7 @@ class TradingRepository(
         db.coachDao().observeCachedModels(provider)
 
     suspend fun getAllTradesSnapshot(): List<TradeEntity> = db.tradeDao().getAllTradesSnapshot()
+    suspend fun getAllAccountsSnapshot(): List<AccountEntity> = db.accountDao().getAllSnapshot()
     suspend fun getAllImagesSnapshot(): List<TradeImageEntity> = db.tradeDao().getAllImagesSnapshot()
     suspend fun getAllPlaybooksSnapshot(): List<PlaybookEntity> = db.playbookDao().getAllSnapshot()
     suspend fun getAllMistakesSnapshot(): List<MistakeTagEntity> = db.mistakeTagDao().getAllSnapshot()
@@ -81,6 +83,44 @@ class TradingRepository(
         val imgs = db.tradeDao().getImagesForTrade(tradeId)
         imgs.forEach { File(it.localPath).delete() }
         db.tradeDao().deleteTradeById(tradeId)
+    }
+
+    suspend fun saveAccount(account: AccountEntity): Long = withContext(Dispatchers.IO) {
+        val existingList = db.accountDao().getAllSnapshot()
+        val makeDefault = account.isDefault || existingList.isEmpty()
+        if (makeDefault) {
+            db.accountDao().clearDefaultFlag()
+        }
+        val toSave = account.copy(
+            name = account.name.trim(),
+            broker = account.broker.trim(),
+            isDefault = makeDefault
+        )
+        val savedId = if (toSave.id == 0L) {
+            db.accountDao().insert(toSave)
+        } else {
+            db.accountDao().update(toSave)
+            db.tradeDao().updateAccountNameForTrades(toSave.id, toSave.name)
+            toSave.id
+        }
+        savedId
+    }
+
+    suspend fun setDefaultAccount(accountId: Long) = withContext(Dispatchers.IO) {
+        db.accountDao().clearDefaultFlag()
+        db.accountDao().setDefaultById(accountId)
+    }
+
+    suspend fun deleteAccount(accountId: Long) = withContext(Dispatchers.IO) {
+        val wasDefault = db.accountDao().getById(accountId)?.isDefault == true
+        db.tradeDao().clearAccountReferenceForTrades(accountId)
+        db.accountDao().deleteById(accountId)
+        if (wasDefault) {
+            val remaining = db.accountDao().getAllSnapshot().firstOrNull { !it.isArchived }
+            if (remaining != null) {
+                db.accountDao().setDefaultById(remaining.id)
+            }
+        }
     }
 
     suspend fun savePlaybook(playbook: PlaybookEntity): Long = db.playbookDao().insert(playbook)
@@ -168,6 +208,7 @@ class TradingRepository(
 
     suspend fun wipeAllLocalData() = withContext(Dispatchers.IO) {
         db.tradeDao().deleteAllTrades()
+        db.accountDao().deleteAll()
         db.playbookDao().deleteAll()
         db.mistakeTagDao().deleteAll()
         db.reminderDao().deleteAll()

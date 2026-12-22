@@ -42,7 +42,7 @@ object AiContextBuilder {
 
         parts.add(
             """
-            You are GlassLedger Coach, an elite institutional trading performance psychologist and risk analyst specializing in Forex, Gold/Commodities (XAUUSD, USOIL), and Indices (NAS100, US30).
+            You are Xtrade Coach, a sharp, disciplined trading performance analyst specializing in Forex, Gold/Commodities (XAUUSD, USOIL), and Indices (NAS100, US30).
             Rules:
             - Be sharp, structured, data-driven, and brutally honest about execution leaks.
             - Reference exact metrics, instruments, sessions, and mistake tags from the trader's data below.
@@ -183,8 +183,8 @@ class AiCoachRepository {
     private fun fetchOpenRouterModels(apiKey: String): List<CachedModelEntity> {
         val reqBuilder = Request.Builder()
             .url("https://openrouter.ai/api/v1/models")
-            .header("HTTP-Referer", "https://glassledger.local")
-            .header("X-Title", "GlassLedger")
+            .header("HTTP-Referer", "https://xtrade.local")
+            .header("X-Title", "Xtrade")
             .get()
         if (apiKey.isNotBlank()) {
             reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
@@ -422,8 +422,8 @@ class AiCoachRepository {
         val req = Request.Builder()
             .url("https://openrouter.ai/api/v1/chat/completions")
             .header("Authorization", "Bearer ${apiKey.trim()}")
-            .header("HTTP-Referer", "https://glassledger.local")
-            .header("X-Title", "GlassLedger")
+            .header("HTTP-Referer", "https://xtrade.local")
+            .header("X-Title", "Xtrade")
             .post(payload.toString().toRequestBody(jsonType))
             .build()
 

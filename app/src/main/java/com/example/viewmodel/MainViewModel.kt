@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiCoachRepository
 import com.example.ai.AiContextBuilder
+import com.example.data.local.AccountEntity
 import com.example.data.local.AppDatabase
 import com.example.data.local.CachedModelEntity
 import com.example.data.local.CoachMessageEntity
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,11 +62,19 @@ import java.time.ZoneId
 data class AnalyticsFilterState(
     val dateRange: DateRangePreset = DateRangePreset.D30,
     val outcome: OutcomeFilter = OutcomeFilter.ALL,
+    val accountId: Long? = null,
     val assetClass: AssetClass? = null,
     val instrument: String? = null,
     val session: String? = null,
     val playbook: String? = null,
     val direction: String? = null
+)
+
+enum class BannerKind { INFO, SUCCESS, WARNING, ERROR }
+
+data class AppBanner(
+    val message: String,
+    val kind: BannerKind = BannerKind.INFO
 )
 
 data class CoachUiState(
@@ -92,6 +102,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val prefsLoaded: StateFlow<Boolean> = _prefsLoaded.asStateFlow()
 
     val allTradesWithImages: StateFlow<List<TradeWithImages>> = tradingRepo.tradesWithImages
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val accounts: StateFlow<List<AccountEntity>> = tradingRepo.accounts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val playbooks: StateFlow<List<PlaybookEntity>> = tradingRepo.playbooks
@@ -123,29 +136,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _analyticsFilter = MutableStateFlow(AnalyticsFilterState())
     val analyticsFilter: StateFlow<AnalyticsFilterState> = _analyticsFilter.asStateFlow()
 
+    // Selected journal account filter (null = All Accounts)
+    private val _selectedJournalAccountId = MutableStateFlow<Long?>(null)
+    val selectedJournalAccountId: StateFlow<Long?> = _selectedJournalAccountId.asStateFlow()
+
     val analyticsSnapshot: StateFlow<AnalyticsSnapshot> = combine(
         allTradesWithImages,
+        accounts,
         _analyticsFilter,
         preferences
-    ) { list, filter, prefs ->
+    ) { list, accList, filter, prefs ->
         val zone = safeZone(prefs.trading.displayTimezone)
         val filtered = filterTrades(list.map { it.trade }, filter, zone)
-        AnalyticsCalculator.calculate(filtered, prefs.trading.startingBalance, zone)
+        val effectiveStart = resolveStartingBalance(accList, filter.accountId, prefs.trading.startingBalance)
+        AnalyticsCalculator.calculate(filtered, effectiveStart, zone)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AnalyticsSnapshot())
 
     val allTimeAnalytics: StateFlow<AnalyticsSnapshot> = combine(
         allTradesWithImages,
+        accounts,
+        _selectedJournalAccountId,
         preferences
-    ) { list, prefs ->
+    ) { list, accList, selAccId, prefs ->
         val zone = safeZone(prefs.trading.displayTimezone)
-        AnalyticsCalculator.calculate(list.map { it.trade }, prefs.trading.startingBalance, zone)
+        val filtered = if (selAccId == null) list.map { it.trade }
+        else list.map { it.trade }.filter { it.accountId == selAccId }
+        val effectiveStart = resolveStartingBalance(accList, selAccId, prefs.trading.startingBalance)
+        AnalyticsCalculator.calculate(filtered, effectiveStart, zone)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AnalyticsSnapshot())
 
     val guardrailStatus: StateFlow<GuardrailStatus> = combine(
         allTradesWithImages,
+        accounts,
+        _selectedJournalAccountId,
         preferences
-    ) { list, prefs ->
-        RiskGuardrailEngine.evaluate(list.map { it.trade }, prefs.trading)
+    ) { list, accList, selAccId, prefs ->
+        val activeTrades = if (selAccId == null) list.map { it.trade }
+        else list.map { it.trade }.filter { it.accountId == selAccId }
+        val effectiveDefaults = resolveEffectiveDefaults(accList, selAccId, prefs.trading)
+        RiskGuardrailEngine.evaluate(activeTrades, effectiveDefaults)
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
@@ -153,8 +182,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     // Toast / Feedback Banner
-    private val _bannerMessage = MutableStateFlow<String?>(null)
-    val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
+    private val _appBanner = MutableStateFlow<AppBanner?>(null)
+    val appBanner: StateFlow<AppBanner?> = _appBanner.asStateFlow()
+
+    val bannerMessage: StateFlow<String?> = _appBanner
+        .map { it?.message }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // Coach UI State & Dynamic Messages
     private val _coachState = MutableStateFlow(CoachUiState())
@@ -205,12 +238,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearBanner() {
-        _bannerMessage.value = null
+        _appBanner.value = null
     }
 
-    fun showBanner(msg: String) {
-        _bannerMessage.value = msg
+    fun showBanner(msg: String, kind: BannerKind = BannerKind.INFO) {
+        _appBanner.value = AppBanner(msg, kind)
     }
+
+    fun showError(msg: String) = showBanner(msg, BannerKind.ERROR)
+    fun showSuccess(msg: String) = showBanner(msg, BannerKind.SUCCESS)
 
     // --- Lock Gate ---
     fun onAppBackgrounded() {
@@ -277,6 +313,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun completeOnboarding() {
         viewModelScope.launch {
             prefsRepo.updateSecurity { it.copy(onboardingCompleted = true) }
+        }
+    }
+
+    fun completeWalkthrough() {
+        viewModelScope.launch {
+            prefsRepo.updateSecurity { it.copy(walkthroughCompleted = true) }
+        }
+    }
+
+    // --- Trading Accounts ---
+    fun selectJournalAccount(accountId: Long?) {
+        _selectedJournalAccountId.value = accountId
+    }
+
+    fun saveAccount(account: AccountEntity, onSaved: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            val savedId = tradingRepo.saveAccount(account)
+            onSaved(savedId)
+            showBanner(if (account.id == 0L) "Account \"${account.name.trim()}\" created" else "Account updated")
+        }
+    }
+
+    fun setDefaultAccount(accountId: Long) {
+        viewModelScope.launch {
+            tradingRepo.setDefaultAccount(accountId)
+            showBanner("Default account updated")
+        }
+    }
+
+    fun deleteAccount(accountId: Long) {
+        viewModelScope.launch {
+            tradingRepo.deleteAccount(accountId)
+            if (_selectedJournalAccountId.value == accountId) {
+                _selectedJournalAccountId.value = null
+            }
+            if (_analyticsFilter.value.accountId == accountId) {
+                _analyticsFilter.value = _analyticsFilter.value.copy(accountId = null)
+            }
+            showBanner("Account removed (trades preserved)")
         }
     }
 
@@ -446,14 +521,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendTestNotification() {
-        NotificationHelper.postNotification(
-            ctx,
-            NotificationHelper.CHANNEL_SESSIONS,
-            7777,
-            "GlassLedger Test Alert",
-            "Notifications are active and ready for Forex sessions, alarms, and risk guardrails."
-        )
-        showBanner("Test notification sent")
+        try {
+            NotificationHelper.postNotification(
+                ctx,
+                NotificationHelper.CHANNEL_SESSIONS,
+                7777,
+                "Xtrade Test Alert",
+                "Notifications are active and ready for Forex sessions, alarms, and risk guardrails."
+            )
+            showSuccess("Test notification sent")
+        } catch (e: Exception) {
+            showError("Notification failed: ${e.localizedMessage ?: "Check app permissions"}")
+        }
     }
 
     // --- Analytics Filters ---
@@ -606,24 +685,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Backup & Export ---
     fun exportEncryptedBackup(uri: Uri, passphrase: String) {
+        if (passphrase.trim().length < 4) {
+            showError("Use a passphrase of at least 4 characters")
+            return
+        }
         viewModelScope.launch {
             val res = EncryptedBackupManager.exportEncryptedVault(ctx, db, uri, passphrase)
             res.onSuccess { count ->
-                showBanner("Encrypted backup saved ($count trades)")
+                showSuccess("Encrypted backup saved ($count trades)")
             }.onFailure { err ->
-                showBanner("Backup failed: ${err.localizedMessage}")
+                showError("Backup failed: ${err.localizedMessage ?: "Could not write file"}")
             }
         }
     }
 
     fun restoreEncryptedBackup(uri: Uri, passphrase: String, replaceExisting: Boolean) {
+        if (passphrase.isBlank()) {
+            showError("Enter the backup passphrase to restore")
+            return
+        }
         viewModelScope.launch {
             val res = EncryptedBackupManager.restoreEncryptedVault(ctx, db, uri, passphrase, replaceExisting)
             res.onSuccess { count ->
                 refreshStorageUsage()
-                showBanner("Restored $count trades from encrypted vault")
+                showSuccess("Restored $count trades from encrypted vault")
             }.onFailure { err ->
-                showBanner("Restore failed: ${err.localizedMessage ?: "Wrong passphrase or corrupt file"}")
+                showError("Restore failed: ${err.localizedMessage ?: "Wrong passphrase or corrupt file"}")
             }
         }
     }
@@ -631,22 +718,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun exportCsv(uri: Uri) {
         viewModelScope.launch {
             val trades = tradingRepo.getAllTradesSnapshot()
+            if (trades.isEmpty()) {
+                showBanner("No trades logged yet to export", BannerKind.WARNING)
+                return@launch
+            }
             val res = EncryptedBackupManager.exportPlainCsv(ctx, trades, uri)
             res.onSuccess { count ->
-                showBanner("Exported $count trades to CSV")
+                showSuccess("Exported $count trades to CSV")
             }.onFailure { err ->
-                showBanner("CSV export failed: ${err.localizedMessage}")
+                showError("CSV export failed: ${err.localizedMessage ?: "Could not write file"}")
             }
         }
     }
 
     fun wipeAllData() {
         viewModelScope.launch {
-            tradingRepo.getAllRemindersSnapshot().forEach { ReminderScheduler.cancelReminder(ctx, it) }
-            tradingRepo.wipeAllLocalData()
-            _coachState.value = CoachUiState()
-            refreshStorageUsage()
-            showBanner("All local journal data cleared")
+            try {
+                tradingRepo.getAllRemindersSnapshot().forEach { ReminderScheduler.cancelReminder(ctx, it) }
+                tradingRepo.wipeAllLocalData()
+                _selectedJournalAccountId.value = null
+                _analyticsFilter.value = AnalyticsFilterState()
+                _coachState.value = CoachUiState()
+                refreshStorageUsage()
+                showBanner("All local journal data cleared", BannerKind.WARNING)
+            } catch (err: Exception) {
+                showError("Could not clear data: ${err.localizedMessage ?: "Please try again"}")
+            }
         }
     }
 
@@ -677,13 +774,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 OutcomeFilter.WINNERS -> !t.isClosed || t.netPnl > 0.0
                 OutcomeFilter.LOSERS -> !t.isClosed || t.netPnl < 0.0
             }
+            val accOk = filter.accountId == null || t.accountId == filter.accountId
             val assetOk = filter.assetClass == null || t.assetClass == filter.assetClass.name
             val instOk = filter.instrument == null || t.instrument == filter.instrument
             val sessOk = filter.session == null || t.session == filter.session
             val pbOk = filter.playbook == null || t.playbookName == filter.playbook
             val dirOk = filter.direction == null || t.direction == filter.direction
-            dateOk && outcomeOk && assetOk && instOk && sessOk && pbOk && dirOk
+            dateOk && outcomeOk && accOk && assetOk && instOk && sessOk && pbOk && dirOk
         }
+    }
+
+    private fun resolveStartingBalance(
+        accounts: List<AccountEntity>,
+        selectedAccountId: Long?,
+        fallback: Double
+    ): Double {
+        if (accounts.isEmpty()) return fallback
+        if (selectedAccountId != null) {
+            return accounts.firstOrNull { it.id == selectedAccountId }?.startingBalance ?: fallback
+        }
+        val active = accounts.filter { !it.isArchived }
+        val sum = (if (active.isNotEmpty()) active else accounts).sumOf { it.startingBalance }
+        return if (sum > 0.0) sum else fallback
+    }
+
+    private fun resolveEffectiveDefaults(
+        accounts: List<AccountEntity>,
+        selectedAccountId: Long?,
+        fallback: TradingDefaults
+    ): TradingDefaults {
+        val acc = selectedAccountId?.let { id -> accounts.firstOrNull { it.id == id } }
+        if (acc != null) {
+            return fallback.copy(
+                startingBalance = acc.startingBalance,
+                baseCurrency = acc.currency,
+                defaultRiskPercent = acc.defaultRiskPercent,
+                maxDailyLossAmount = acc.maxDailyLossAmount,
+                maxTradesPerDay = acc.maxTradesPerDay,
+                maxConsecutiveLosses = acc.maxConsecutiveLosses
+            )
+        }
+        val active = accounts.filter { !it.isArchived }
+        if (active.isNotEmpty()) {
+            val primary = active.firstOrNull { it.isDefault } ?: active.first()
+            return fallback.copy(
+                startingBalance = active.sumOf { it.startingBalance }.coerceAtLeast(1.0),
+                baseCurrency = primary.currency,
+                defaultRiskPercent = primary.defaultRiskPercent,
+                maxDailyLossAmount = active.sumOf { it.maxDailyLossAmount },
+                maxTradesPerDay = active.sumOf { it.maxTradesPerDay },
+                maxConsecutiveLosses = primary.maxConsecutiveLosses
+            )
+        }
+        return fallback
     }
 
     private fun safeZone(id: String): ZoneId = try {

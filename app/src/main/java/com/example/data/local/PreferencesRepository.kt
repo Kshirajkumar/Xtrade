@@ -84,6 +84,7 @@ class PreferencesRepository(private val context: Context) {
         val LOCK_ON_BG = booleanPreferencesKey("lock_on_bg")
         val BLOCK_SHOTS = booleanPreferencesKey("block_screenshots_v2")
         val ONBOARDED = booleanPreferencesKey("onboarded")
+        val WALKTHROUGH_DONE = booleanPreferencesKey("walkthrough_completed")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.glassLedgerPrefs.data.map { p ->
@@ -142,7 +143,8 @@ class PreferencesRepository(private val context: Context) {
                 biometricEnabled = p[Keys.BIO_ENABLED] ?: false,
                 lockOnBackground = p[Keys.LOCK_ON_BG] ?: true,
                 blockScreenshots = p[Keys.BLOCK_SHOTS] ?: false,
-                onboardingCompleted = p[Keys.ONBOARDED] ?: false
+                onboardingCompleted = p[Keys.ONBOARDED] ?: false,
+                walkthroughCompleted = p[Keys.WALKTHROUGH_DONE] ?: false
             )
         )
     }
@@ -267,7 +269,8 @@ class PreferencesRepository(private val context: Context) {
                 biometricEnabled = p[Keys.BIO_ENABLED] ?: false,
                 lockOnBackground = p[Keys.LOCK_ON_BG] ?: true,
                 blockScreenshots = p[Keys.BLOCK_SHOTS] ?: false,
-                onboardingCompleted = p[Keys.ONBOARDED] ?: false
+                onboardingCompleted = p[Keys.ONBOARDED] ?: false,
+                walkthroughCompleted = p[Keys.WALKTHROUGH_DONE] ?: false
             )
             val next = transform(current)
             p[Keys.PIN_ENABLED] = next.pinEnabled
@@ -276,6 +279,7 @@ class PreferencesRepository(private val context: Context) {
             p[Keys.LOCK_ON_BG] = next.lockOnBackground
             p[Keys.BLOCK_SHOTS] = next.blockScreenshots
             p[Keys.ONBOARDED] = next.onboardingCompleted
+            p[Keys.WALKTHROUGH_DONE] = next.walkthroughCompleted
         }
     }
 

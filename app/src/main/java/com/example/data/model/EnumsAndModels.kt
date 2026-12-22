@@ -123,13 +123,21 @@ data class NotificationSettings(
     val weeklyDigestMinute: Int = 0
 )
 
+enum class AccountType(val label: String, val badge: String) {
+    LIVE("Live", "LIVE"),
+    DEMO("Demo", "DEMO"),
+    FUNDED("Funded", "FUNDED"),
+    PROP_EVAL("Prop Eval", "EVAL")
+}
+
 data class SecuritySettings(
     val pinEnabled: Boolean = false,
     val pinLength: Int = 4,
     val biometricEnabled: Boolean = false,
     val lockOnBackground: Boolean = true,
     val blockScreenshots: Boolean = false,
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    val walkthroughCompleted: Boolean = false
 )
 
 data class AppPreferences(

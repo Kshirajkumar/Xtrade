@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ import kotlinx.coroutines.launch
     entities = [
         TradeEntity::class,
         TradeImageEntity::class,
+        AccountEntity::class,
         PlaybookEntity::class,
         MistakeTagEntity::class,
         ReminderEntity::class,
@@ -20,11 +22,12 @@ import kotlinx.coroutines.launch
         CoachMessageEntity::class,
         CachedModelEntity::class
     ],
-    version = 1,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun tradeDao(): TradeDao
+    abstract fun accountDao(): AccountDao
     abstract fun playbookDao(): PlaybookDao
     abstract fun mistakeTagDao(): MistakeTagDao
     abstract fun reminderDao(): ReminderDao
@@ -34,6 +37,46 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `accounts` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `broker` TEXT NOT NULL,
+                        `accountType` TEXT NOT NULL,
+                        `currency` TEXT NOT NULL,
+                        `startingBalance` REAL NOT NULL,
+                        `defaultRiskPercent` REAL NOT NULL,
+                        `maxDailyLossAmount` REAL NOT NULL,
+                        `maxTradesPerDay` INTEGER NOT NULL,
+                        `maxConsecutiveLosses` INTEGER NOT NULL,
+                        `colorIndex` INTEGER NOT NULL,
+                        `isDefault` INTEGER NOT NULL,
+                        `isArchived` INTEGER NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("ALTER TABLE `trades` ADD COLUMN `accountId` INTEGER")
+                db.execSQL("ALTER TABLE `trades` ADD COLUMN `accountName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trades_accountId` ON `trades` (`accountId`)")
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `trades` ADD COLUMN `preTradeAnalysis` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `trades` ADD COLUMN `postTradeReview` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `trades` ADD COLUMN `lessonsLearned` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `trades` ADD COLUMN `plannedRiskLeft` REAL NOT NULL DEFAULT 1.0")
+                db.execSQL("ALTER TABLE `trades` ADD COLUMN `plannedRiskRight` REAL NOT NULL DEFAULT 2.0")
+                db.execSQL("ALTER TABLE `trades` ADD COLUMN `tradeRating` REAL NOT NULL DEFAULT 5.0")
+                db.execSQL("ALTER TABLE `trades` ADD COLUMN `customTagsCsv` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -41,6 +84,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "glass_ledger.db"
                 )
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .addCallback(SeedCallback(context.applicationContext))
                     .fallbackToDestructiveMigration(true)
                     .build()

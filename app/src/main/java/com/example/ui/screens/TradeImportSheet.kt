@@ -3,11 +3,13 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.local.AccountEntity
 import com.example.data.local.TradeEntity
 import com.example.domain.ImportParseResult
 import com.example.domain.ParsedImportRow
@@ -45,6 +48,7 @@ import com.example.ui.components.GlassIconBadge
 import com.example.ui.components.LiquidGlassBackground
 import com.example.ui.components.LiquidGlassButton
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LiquidGlassPill
 import com.example.ui.theme.GlassTheme
 import com.example.ui.theme.numericTextStyle
 import com.example.ui.util.Formatters
@@ -52,6 +56,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun TradeImportScreen(
+    accounts: List<AccountEntity>,
     currency: String,
     timezone: String,
     onParseFile: suspend (Uri) -> Result<ImportParseResult>,
@@ -63,6 +68,9 @@ fun TradeImportScreen(
     var isLoading by remember { mutableStateOf(false) }
     var detectedFormat by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var targetAccountId by remember {
+        mutableStateOf(accounts.firstOrNull { it.isDefault }?.id ?: accounts.firstOrNull()?.id)
+    }
     val rows = remember { mutableStateListOf<ParsedImportRow>() }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -142,6 +150,27 @@ fun TradeImportScreen(
                                 .fillMaxWidth()
                                 .testTag("pick_import_file_button")
                         )
+                        if (accounts.isNotEmpty()) {
+                            Spacer(Modifier.height(14.dp))
+                            Text("Assign Imported Trades to Account", style = MaterialTheme.typography.labelLarge, color = g.textSecondary)
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LiquidGlassPill("Unassigned", targetAccountId == null, { targetAccountId = null })
+                                accounts.forEach { acc ->
+                                    LiquidGlassPill(
+                                        label = acc.name,
+                                        selected = targetAccountId == acc.id,
+                                        onClick = { targetAccountId = acc.id },
+                                        tintColor = accountColorForIndex(acc.colorIndex)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -241,7 +270,13 @@ fun TradeImportScreen(
                     text = "Import $selectedCount Trades into Vault",
                     leadingIcon = Icons.Filled.CheckCircle,
                     onClick = {
-                        val toImport = rows.filter { it.selected }.map { it.trade }
+                        val selectedAcc = accounts.firstOrNull { it.id == targetAccountId }
+                        val toImport = rows.filter { it.selected }.map { row ->
+                            row.trade.copy(
+                                accountId = selectedAcc?.id,
+                                accountName = selectedAcc?.name.orEmpty()
+                            )
+                        }
                         onCommitImport(toImport) { onDismiss() }
                     },
                     modifier = Modifier

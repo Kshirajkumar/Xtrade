@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +76,7 @@ import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.LiquidGlassSegmentedControl
 import com.example.ui.components.LiquidGlassSwitch
+import com.example.ui.components.XtradeTopBar
 import com.example.ui.theme.GlassTheme
 import com.example.ui.theme.numericTextStyle
 import com.example.ui.util.Formatters
@@ -87,6 +90,12 @@ fun SessionsScreen(
     guardrails: GuardrailStatus,
     tradingDefaults: TradingDefaults,
     notifSettings: NotificationSettings,
+    pinEnabled: Boolean = false,
+    onBack: (() -> Unit)? = null,
+    onStartWalkthrough: () -> Unit = {},
+    onToggleTheme: () -> Unit = {},
+    onTogglePrivacy: () -> Unit = {},
+    onLockNow: () -> Unit = {},
     onToggleReminder: (ReminderEntity, Boolean) -> Unit,
     onSaveReminder: (ReminderEntity) -> Unit,
     onDeleteReminder: (ReminderEntity) -> Unit,
@@ -124,29 +133,30 @@ fun SessionsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Sessions & Alerts", style = MaterialTheme.typography.displayMedium, color = g.textPrimary)
-                    Text(
-                        text = if (overlapNow) "LDN + NY Overlap Active · High Volatility" else "DST-aware · ${tradingDefaults.displayTimezone}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (overlapNow) g.profit else g.textSecondary
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                XtradeTopBar(
+                    title = "Sessions",
+                    subtitle = if (overlapNow) "LDN + NY Overlap Active · High Volatility" else "DST-aware · ${tradingDefaults.displayTimezone}",
+                    pinEnabled = pinEnabled,
+                    onBack = onBack,
+                    onStartWalkthrough = onStartWalkthrough,
+                    onToggleTheme = onToggleTheme,
+                    onTogglePrivacy = onTogglePrivacy,
+                    onLockNow = onLockNow
+                )
                 LiquidGlassButton(
-                    text = "New",
+                    text = "New Alert / Check-In",
                     leadingIcon = Icons.Filled.Add,
                     onClick = { showAddDialog = true },
-                    modifier = Modifier.testTag("add_reminder_button")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_reminder_button")
                 )
             }
         }
@@ -161,8 +171,8 @@ fun SessionsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Enable Push Notifications", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = g.warning)
-                            Text("Allow notifications so session opens, alarms, and daily loss guardrails pop up on time.", style = MaterialTheme.typography.bodySmall, color = g.textPrimary)
+                            Text("Notifications", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = g.warning)
+                            Text("Enable for session opens and loss alerts.", style = MaterialTheme.typography.bodySmall, color = g.textPrimary)
                         }
                         Spacer(Modifier.size(8.dp))
                         LiquidGlassButton("Allow", onClick = { permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }, tintColor = g.warning)
@@ -228,7 +238,11 @@ fun SessionsScreen(
                         onCheckedChange = { v -> onUpdateNotifSettings { it.copy(riskGuardrailsEnabled = v) } }
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    thickness = 0.7.dp,
+                    color = g.borderSubtle
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -401,7 +415,7 @@ private fun ForexTimelineCanvas(
             // Current time cursor line
             val nowX = (currentUtcMinute / 1440f) * size.width
             drawLine(
-                color = if (g.isDark) Color.White else Color(0xFF0B1320),
+                color = g.textPrimary,
                 start = Offset(nowX, 0f),
                 end = Offset(nowX, size.height),
                 strokeWidth = 2.dp.toPx()
@@ -422,8 +436,8 @@ private fun SessionClockRow(st: SessionWindowStatus) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(g.glassSurfaceSubtle)
-            .border(0.6.dp, g.divider, RoundedCornerShape(14.dp))
+            .background(g.surfaceInset)
+            .border(0.75.dp, g.borderSubtle, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -475,17 +489,20 @@ private fun AddReminderOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.60f))
+            .background(g.scrim)
             .clickable { onDismiss() }
             .padding(18.dp),
         contentAlignment = Alignment.Center
     ) {
-        LiquidGlassCard(
-            elevated = true,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 500.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(g.surfaceSolid)
+                .border(1.dp, g.borderSubtle, RoundedCornerShape(22.dp))
                 .clickable(enabled = false) {}
+                .padding(20.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

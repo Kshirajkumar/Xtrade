@@ -1,11 +1,16 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -164,7 +170,7 @@ fun LockGateScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.glass_ledger_icon_1797927339822),
-                        contentDescription = "GlassLedger vault icon",
+                        contentDescription = "Xtrade vault icon",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -183,7 +189,7 @@ fun LockGateScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "GlassLedger Vault",
+                        text = "Xtrade Vault",
                         style = MaterialTheme.typography.headlineMedium,
                         color = g.textPrimary
                     )
@@ -206,18 +212,28 @@ fun LockGateScreen(
                 ) {
                     repeat(pinLength) { idx ->
                         val filled = idx < pin.length
+                        val dotBg by animateColorAsState(
+                            targetValue = if (filled) g.accent else g.surfaceInset,
+                            animationSpec = tween(140),
+                            label = "pin_dot_bg_$idx"
+                        )
+                        val dotBorder by animateColorAsState(
+                            targetValue = if (filled) g.accent else g.borderSubtle,
+                            animationSpec = tween(140),
+                            label = "pin_dot_border_$idx"
+                        )
+                        val dotScale by animateFloatAsState(
+                            targetValue = if (filled) 1.15f else 1f,
+                            animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
+                            label = "pin_dot_scale_$idx"
+                        )
                         Box(
                             modifier = Modifier
                                 .size(18.dp)
+                                .scale(dotScale)
                                 .clip(CircleShape)
-                                .background(
-                                    if (filled) g.accent else g.glassSurfaceSubtle
-                                )
-                                .border(
-                                    width = 1.5.dp,
-                                    color = if (filled) g.accent else g.rimTopLeft.copy(alpha = 0.55f),
-                                    shape = CircleShape
-                                )
+                                .background(dotBg)
+                                .border(width = 1.5.dp, color = dotBorder, shape = CircleShape)
                         )
                     }
                 }
@@ -263,7 +279,10 @@ fun LockGateScreen(
                                                     .clip(CircleShape)
                                                     .background(g.accentContainer)
                                                     .border(1.dp, g.accent.copy(alpha = 0.45f), CircleShape)
-                                                    .clickable(indication = ripple(), interactionSource = null) {
+                                                    .clickable(
+                                                        indication = ripple(),
+                                                        interactionSource = remember { MutableInteractionSource() }
+                                                    ) {
                                                         launchBio()
                                                     },
                                                 contentAlignment = Alignment.Center
@@ -285,8 +304,8 @@ fun LockGateScreen(
                                                 .size(72.dp)
                                                 .testTag("pin_backspace_button")
                                                 .clip(CircleShape)
-                                                .background(g.glassSurfaceSubtle)
-                                                .border(1.dp, g.divider, CircleShape)
+                                                .background(g.surfaceInset)
+                                                .border(1.dp, g.borderSubtle, CircleShape)
                                                 .clickable(enabled = pin.isNotEmpty()) {
                                                     if (g.hapticFeedback) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     pin = pin.dropLast(1)
@@ -296,7 +315,7 @@ fun LockGateScreen(
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.Backspace,
                                                 contentDescription = "Delete digit",
-                                                tint = g.textPrimary,
+                                                tint = if (pin.isNotEmpty()) g.textPrimary else g.textTertiary,
                                                 modifier = Modifier.size(22.dp)
                                             )
                                         }
@@ -307,12 +326,8 @@ fun LockGateScreen(
                                                 .size(72.dp)
                                                 .testTag("pin_key_$key")
                                                 .clip(CircleShape)
-                                                .background(g.glassSurfaceElevated)
-                                                .border(
-                                                    1.dp,
-                                                    g.rimTopLeft.copy(alpha = if (g.isDark) 0.25f else 0.75f),
-                                                    CircleShape
-                                                )
+                                                .background(g.surfaceSolid)
+                                                .border(1.dp, g.borderSubtle, CircleShape)
                                                 .clickable(enabled = !isLockedOut) {
                                                     pushDigit(key)
                                                 },

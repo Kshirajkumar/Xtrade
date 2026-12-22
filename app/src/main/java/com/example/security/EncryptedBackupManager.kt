@@ -3,6 +3,7 @@ package com.example.security
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import com.example.data.local.AccountEntity
 import com.example.data.local.AppDatabase
 import com.example.data.local.MistakeTagEntity
 import com.example.data.local.PlaybookEntity
@@ -64,7 +65,7 @@ object EncryptedBackupManager {
         }
         val actualHeader = payload.copyOfRange(0, header.size)
         require(actualHeader.contentEquals(header)) {
-            "Unsupported backup format. Expected a GlassLedger .tgvault file."
+            "Unsupported backup format. Please select a valid Xtrade (.tgvault) backup file."
         }
         var pos = header.size
         val salt = payload.copyOfRange(pos, pos + SALT_LEN); pos += SALT_LEN
@@ -92,14 +93,34 @@ object EncryptedBackupManager {
         runCatching {
             require(passphrase.length >= 6) { "Passphrase must be at least 6 characters." }
             val trades = db.tradeDao().getAllTradesSnapshot()
+            val accounts = db.accountDao().getAllSnapshot()
             val images = db.tradeDao().getAllImagesSnapshot()
             val playbooks = db.playbookDao().getAllSnapshot()
             val mistakes = db.mistakeTagDao().getAllSnapshot()
             val reminders = db.reminderDao().getAllSnapshot()
 
             val root = JSONObject().apply {
-                put("version", 1)
+                put("version", 2)
                 put("exportedAt", System.currentTimeMillis())
+                put("accounts", JSONArray().apply {
+                    accounts.forEach { a ->
+                        put(JSONObject().apply {
+                            put("oldId", a.id)
+                            put("name", a.name)
+                            put("broker", a.broker)
+                            put("accountType", a.accountType)
+                            put("currency", a.currency)
+                            put("startingBalance", a.startingBalance)
+                            put("defaultRiskPercent", a.defaultRiskPercent)
+                            put("maxDailyLossAmount", a.maxDailyLossAmount)
+                            put("maxTradesPerDay", a.maxTradesPerDay)
+                            put("maxConsecutiveLosses", a.maxConsecutiveLosses)
+                            put("colorIndex", a.colorIndex)
+                            put("isDefault", a.isDefault)
+                            put("isArchived", a.isArchived)
+                        })
+                    }
+                })
                 put("trades", JSONArray().apply {
                     trades.forEach { t ->
                         put(JSONObject().apply {
@@ -125,12 +146,21 @@ object EncryptedBackupManager {
                             put("session", t.session)
                             put("timeframe", t.timeframe)
                             put("playbookName", t.playbookName)
+                            put("accountId", t.accountId ?: JSONObject.NULL)
+                            put("accountName", t.accountName)
                             put("preEmotion", t.preEmotion)
                             put("postEmotion", t.postEmotion)
                             put("mistakeTagsCsv", t.mistakeTagsCsv)
                             put("ruleAdherenceScore", t.ruleAdherenceScore)
                             put("checklistJson", t.checklistJson)
                             put("notes", t.notes)
+                            put("preTradeAnalysis", t.preTradeAnalysis)
+                            put("postTradeReview", t.postTradeReview)
+                            put("lessonsLearned", t.lessonsLearned)
+                            put("plannedRiskLeft", t.plannedRiskLeft)
+                            put("plannedRiskRight", t.plannedRiskRight)
+                            put("tradeRating", t.tradeRating.toDouble())
+                            put("customTagsCsv", t.customTagsCsv)
                             put("isClosed", t.isClosed)
                         })
                     }
@@ -214,10 +244,35 @@ object EncryptedBackupManager {
             val chartsDir = File(context.filesDir, "charts").apply { if (!exists()) mkdirs() }
             if (replaceExisting) {
                 db.tradeDao().deleteAllTrades()
+                db.accountDao().deleteAll()
                 db.playbookDao().deleteAll()
                 db.mistakeTagDao().deleteAll()
                 db.reminderDao().deleteAll()
                 chartsDir.listFiles()?.forEach { it.delete() }
+            }
+
+            val oldToNewAccountId = mutableMapOf<Long, Long>()
+            val accountsArr = root.optJSONArray("accounts") ?: JSONArray()
+            for (i in 0 until accountsArr.length()) {
+                val obj = accountsArr.getJSONObject(i)
+                val insertedAccId = db.accountDao().insert(
+                    AccountEntity(
+                        name = obj.getString("name"),
+                        broker = obj.optString("broker", ""),
+                        accountType = obj.optString("accountType", "LIVE"),
+                        currency = obj.optString("currency", "USD"),
+                        startingBalance = obj.optDouble("startingBalance", 10000.0),
+                        defaultRiskPercent = obj.optDouble("defaultRiskPercent", 1.0),
+                        maxDailyLossAmount = obj.optDouble("maxDailyLossAmount", 300.0),
+                        maxTradesPerDay = obj.optInt("maxTradesPerDay", 4),
+                        maxConsecutiveLosses = obj.optInt("maxConsecutiveLosses", 3),
+                        colorIndex = obj.optInt("colorIndex", 0),
+                        isDefault = obj.optBoolean("isDefault", false),
+                        isArchived = obj.optBoolean("isArchived", false)
+                    )
+                )
+                val oldAccId = obj.optLong("oldId", -1L)
+                if (oldAccId > 0) oldToNewAccountId[oldAccId] = insertedAccId
             }
 
             val oldToNewTradeId = mutableMapOf<Long, Long>()
@@ -225,6 +280,7 @@ object EncryptedBackupManager {
             var importedCount = 0
             for (i in 0 until tradesArr.length()) {
                 val obj = tradesArr.getJSONObject(i)
+                val mappedAccId = if (obj.isNull("accountId")) null else oldToNewAccountId[obj.optLong("accountId", -1L)]
                 val entity = TradeEntity(
                     ticketId = if (obj.isNull("ticketId")) null else obj.optString("ticketId").ifBlank { null },
                     instrument = obj.getString("instrument"),
@@ -247,12 +303,21 @@ object EncryptedBackupManager {
                     session = obj.optString("session", "LONDON"),
                     timeframe = obj.optString("timeframe", "M15"),
                     playbookName = obj.optString("playbookName", ""),
+                    accountId = mappedAccId,
+                    accountName = obj.optString("accountName", ""),
                     preEmotion = obj.optString("preEmotion", "Calm"),
                     postEmotion = obj.optString("postEmotion", "Neutral"),
                     mistakeTagsCsv = obj.optString("mistakeTagsCsv", ""),
                     ruleAdherenceScore = obj.optInt("ruleAdherenceScore", 100),
                     checklistJson = obj.optString("checklistJson", ""),
                     notes = obj.optString("notes", ""),
+                    preTradeAnalysis = obj.optString("preTradeAnalysis", ""),
+                    postTradeReview = obj.optString("postTradeReview", ""),
+                    lessonsLearned = obj.optString("lessonsLearned", ""),
+                    plannedRiskLeft = obj.optDouble("plannedRiskLeft", 1.0),
+                    plannedRiskRight = obj.optDouble("plannedRiskRight", 2.0),
+                    tradeRating = obj.optDouble("tradeRating", 5.0).toFloat(),
+                    customTagsCsv = obj.optString("customTagsCsv", ""),
                     isClosed = obj.optBoolean("isClosed", true)
                 )
                 val insertedId = try {
@@ -345,10 +410,11 @@ object EncryptedBackupManager {
         runCatching {
             val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
             val sb = StringBuilder()
-            sb.appendLine("Ticket,Instrument,AssetClass,Direction,EntryTime,ExitTime,EntryPrice,StopLoss,TakeProfit,ExitPrice,Lots,GrossPnL,Commission,Swap,NetPnL,RiskAmount,RMultiple,PipsPoints,Session,Timeframe,Playbook,PreEmotion,PostEmotion,Mistakes,Adherence,Notes")
+            sb.appendLine("Ticket,Account,Instrument,AssetClass,Direction,EntryTime,ExitTime,EntryPrice,StopLoss,TakeProfit,ExitPrice,Lots,GrossPnL,Commission,Swap,NetPnL,RiskAmount,RMultiple,PipsPoints,Session,Timeframe,Playbook,PreEmotion,PostEmotion,Mistakes,Adherence,Notes")
             trades.forEach { t ->
                 val row = listOf(
                     t.ticketId.orEmpty(),
+                    t.accountName,
                     t.instrument,
                     t.assetClass,
                     t.direction,

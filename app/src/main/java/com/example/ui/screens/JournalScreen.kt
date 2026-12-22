@@ -26,9 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LightMode
@@ -67,8 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.AccountEntity
 import com.example.data.local.TradeWithImages
-import com.example.data.model.AssetClass
 import com.example.data.model.ForexSession
 import com.example.data.model.TradingDefaults
 import com.example.domain.AnalyticsSnapshot
@@ -78,6 +80,7 @@ import com.example.ui.components.GlassSectionHeader
 import com.example.ui.components.LiquidGlassButton
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
+import com.example.ui.components.XtradeTopBar
 import com.example.ui.theme.GlassTheme
 import com.example.ui.theme.numericTextStyle
 import com.example.ui.util.Formatters
@@ -89,11 +92,16 @@ import java.time.ZoneId
 @Composable
 fun JournalScreen(
     trades: List<TradeWithImages>,
+    accounts: List<AccountEntity>,
+    selectedAccountId: Long?,
     analytics: AnalyticsSnapshot,
     guardrails: GuardrailStatus,
     tradingDefaults: TradingDefaults,
     pinEnabled: Boolean,
     selectedCalendarDate: LocalDate?,
+    onSelectAccount: (Long?) -> Unit,
+    onOpenAccounts: () -> Unit,
+    onStartWalkthrough: () -> Unit,
     onClearCalendarDate: () -> Unit,
     onToggleTheme: () -> Unit,
     onTogglePrivacy: () -> Unit,
@@ -104,19 +112,38 @@ fun JournalScreen(
 ) {
     val g = GlassTheme.colors
     var searchQuery by remember { mutableStateOf("") }
-    var assetFilter by remember { mutableStateOf<AssetClass?>(null) }
     var showWinsOnly by remember { mutableStateOf<Boolean?>(null) }
     val zone = try { ZoneId.of(tradingDefaults.displayTimezone) } catch (_: Exception) { ZoneId.systemDefault() }
 
-    val filtered = remember(trades, searchQuery, assetFilter, showWinsOnly, selectedCalendarDate) {
+    val selectedAccount = remember(accounts, selectedAccountId) {
+        accounts.firstOrNull { it.id == selectedAccountId }
+    }
+    val accountColorMap = remember(accounts) {
+        accounts.associate { it.id to accountColorForIndex(it.colorIndex) }
+    }
+    val activeAccounts = remember(accounts) { accounts.filter { !it.isArchived } }
+    val effectiveStartingBalance = remember(selectedAccount, activeAccounts, tradingDefaults.startingBalance) {
+        when {
+            selectedAccount != null -> selectedAccount.startingBalance
+            activeAccounts.isNotEmpty() -> activeAccounts.sumOf { it.startingBalance }
+            else -> tradingDefaults.startingBalance
+        }
+    }
+    val effectiveCurrency = selectedAccount?.currency
+        ?: activeAccounts.firstOrNull { it.isDefault }?.currency
+        ?: activeAccounts.firstOrNull()?.currency
+        ?: tradingDefaults.baseCurrency
+
+    val filtered = remember(trades, searchQuery, showWinsOnly, selectedCalendarDate, selectedAccountId) {
         trades.filter { twi ->
             val t = twi.trade
+            val accOk = selectedAccountId == null || t.accountId == selectedAccountId
             val qOk = searchQuery.isBlank() ||
                 t.instrument.contains(searchQuery, ignoreCase = true) ||
                 t.playbookName.contains(searchQuery, ignoreCase = true) ||
+                t.accountName.contains(searchQuery, ignoreCase = true) ||
                 t.notes.contains(searchQuery, ignoreCase = true) ||
                 t.mistakeTagsCsv.contains(searchQuery, ignoreCase = true)
-            val assetOk = assetFilter == null || t.assetClass == assetFilter!!.name
             val wlOk = when (showWinsOnly) {
                 true -> t.netPnl > 0
                 false -> t.netPnl < 0
@@ -124,7 +151,7 @@ fun JournalScreen(
             }
             val dateOk = selectedCalendarDate == null ||
                 Instant.ofEpochMilli(t.entryTimeMillis).atZone(zone).toLocalDate() == selectedCalendarDate
-            qOk && assetOk && wlOk && dateOk
+            accOk && qOk && wlOk && dateOk
         }
     }
 
@@ -135,57 +162,73 @@ fun JournalScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header Bar
+        // Unified Top Navigation Bar
+        item {
+            XtradeTopBar(
+                title = "Journal",
+                subtitle = "${trades.size} trades · ${if (accounts.isEmpty()) "Xtrade Vault" else "${activeAccounts.size} account${if (activeAccounts.size == 1) "" else "s"}"}",
+                pinEnabled = pinEnabled,
+                onStartWalkthrough = onStartWalkthrough,
+                onToggleTheme = onToggleTheme,
+                onTogglePrivacy = onTogglePrivacy,
+                onLockNow = onLockNow
+            )
+        }
+
+        // Account Switcher Strip
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Journal",
-                        style = MaterialTheme.typography.displayMedium,
-                        color = g.textPrimary
-                    )
-                    Text(
-                        text = "${trades.size} trades · Local Vault",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = g.textSecondary
+                LiquidGlassPill(
+                    label = if (accounts.isEmpty()) "All Trades" else "All Accounts (${activeAccounts.size})",
+                    selected = selectedAccountId == null,
+                    onClick = { onSelectAccount(null) }
+                )
+                accounts.forEach { acc ->
+                    LiquidGlassPill(
+                        label = acc.name,
+                        selected = selectedAccountId == acc.id,
+                        onClick = { onSelectAccount(if (selectedAccountId == acc.id) null else acc.id) },
+                        tintColor = accountColorForIndex(acc.colorIndex)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    IconButton(
-                        onClick = onToggleTheme,
-                        modifier = Modifier.testTag("toggle_theme_button")
+                LiquidGlassPill(
+                    label = if (accounts.isEmpty()) "+ Create Account" else "Manage Accounts",
+                    selected = false,
+                    onClick = onOpenAccounts,
+                    tintColor = g.accent
+                )
+            }
+        }
+
+        // First-Time Account Setup Prompt (non-blocking)
+        if (accounts.isEmpty()) {
+            item {
+                LiquidGlassCard(accentTint = g.accent, onClick = onOpenAccounts) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (g.isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                            contentDescription = "Switch light or dark theme",
-                            tint = g.textPrimary
-                        )
-                    }
-                    IconButton(
-                        onClick = onTogglePrivacy,
-                        modifier = Modifier.testTag("toggle_privacy_button")
-                    ) {
-                        Icon(
-                            imageVector = if (g.privacyBlurBalances) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = "Toggle balance privacy mask",
-                            tint = g.textPrimary
-                        )
-                    }
-                    if (pinEnabled) {
-                        IconButton(
-                            onClick = onLockNow,
-                            modifier = Modifier.testTag("lock_now_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Lock,
-                                contentDescription = "Lock app vault now",
-                                tint = g.textPrimary
+                        GlassIconBadge(Icons.Filled.AccountBalanceWallet, g.accent, size = 40)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Add a Trading Account",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = g.textPrimary
+                            )
+                            Text(
+                                text = "Live, Demo, or Prop — separate balances.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = g.textSecondary
                             )
                         }
+                        SmallGlassChip("ADD", g.accent)
                     }
                 }
             }
@@ -193,7 +236,7 @@ fun JournalScreen(
 
         // Hero Liquid Glass Equity Card
         item {
-            val balance = tradingDefaults.startingBalance + analytics.netPnl
+            val balance = effectiveStartingBalance + analytics.netPnl
             val pnlColor = if (analytics.netPnl >= 0) g.profit else g.loss
 
             LiquidGlassCard(
@@ -225,7 +268,10 @@ fun JournalScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = "Account Equity",
+                                    text = selectedAccount?.let { "${it.name} Equity" }
+                                        ?: if (activeAccounts.size > 1) "Combined Equity (${activeAccounts.size})"
+                                        else if (activeAccounts.size == 1) "${activeAccounts.first().name} Equity"
+                                        else "Account Equity",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = g.textSecondary
                                 )
@@ -233,7 +279,7 @@ fun JournalScreen(
                                 Text(
                                     text = Formatters.money(
                                         balance,
-                                        tradingDefaults.baseCurrency,
+                                        effectiveCurrency,
                                         masked = g.privacyBlurBalances
                                     ),
                                     style = numericTextStyle(MaterialTheme.typography.displayMedium, g.tabularMono),
@@ -247,7 +293,7 @@ fun JournalScreen(
                                     Text(
                                         text = Formatters.money(
                                             analytics.netPnl,
-                                            tradingDefaults.baseCurrency,
+                                            effectiveCurrency,
                                             signed = true,
                                             masked = g.privacyBlurBalances
                                         ),
@@ -400,18 +446,7 @@ fun JournalScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                LiquidGlassPill("All", assetFilter == null && showWinsOnly == null, {
-                    assetFilter = null; showWinsOnly = null
-                })
-                LiquidGlassPill("Forex", assetFilter == AssetClass.FOREX, {
-                    assetFilter = if (assetFilter == AssetClass.FOREX) null else AssetClass.FOREX
-                })
-                LiquidGlassPill("Gold & Cmdty", assetFilter == AssetClass.COMMODITY, {
-                    assetFilter = if (assetFilter == AssetClass.COMMODITY) null else AssetClass.COMMODITY
-                })
-                LiquidGlassPill("Indices", assetFilter == AssetClass.INDEX, {
-                    assetFilter = if (assetFilter == AssetClass.INDEX) null else AssetClass.INDEX
-                })
+                LiquidGlassPill("All", showWinsOnly == null, { showWinsOnly = null })
                 LiquidGlassPill("Winners", showWinsOnly == true, {
                     showWinsOnly = if (showWinsOnly == true) null else true
                 }, tintColor = g.profit)
@@ -440,15 +475,15 @@ fun JournalScreen(
                     ) {
                         GlassIconBadge(Icons.AutoMirrored.Filled.TrendingUp, g.accent, size = 48)
                         Text(
-                            text = if (trades.isEmpty()) "Your vault is clean & ready" else "No matching trades",
+                            text = if (trades.isEmpty()) "No trades logged" else "No matching trades",
                             style = MaterialTheme.typography.titleMedium,
                             color = g.textPrimary
                         )
                         Text(
                             text = if (trades.isEmpty()) {
-                                "Log your first Forex, Gold, or Index trade with chart screenshots, or import your MT4/MT5/CSV statement."
+                                "Tap Log Trade or import a statement to begin."
                             } else {
-                                "Try clearing your search or filter pills."
+                                "Adjust your search or filters."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = g.textSecondary
@@ -461,7 +496,8 @@ fun JournalScreen(
                 Box(modifier = Modifier.animateItem()) {
                     TradeLogRowCard(
                         twi = twi,
-                        currency = tradingDefaults.baseCurrency,
+                        accountColor = twi.trade.accountId?.let { accountColorMap[it] },
+                        currency = effectiveCurrency,
                         timezone = tradingDefaults.displayTimezone,
                         onClick = { onOpenTradeDetail(twi.trade.id) }
                     )
@@ -482,8 +518,8 @@ private fun HeroMiniStat(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(g.glassSurfaceSubtle)
-            .border(0.75.dp, g.divider, RoundedCornerShape(14.dp))
+            .background(g.surfaceInset)
+            .border(0.75.dp, g.borderSubtle, RoundedCornerShape(14.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = g.textSecondary, maxLines = 1)
@@ -500,6 +536,7 @@ private fun HeroMiniStat(
 @Composable
 private fun TradeLogRowCard(
     twi: TradeWithImages,
+    accountColor: Color?,
     currency: String,
     timezone: String,
     onClick: () -> Unit
@@ -534,7 +571,7 @@ private fun TradeLogRowCard(
                     tint = if (isLong) g.profit else g.loss,
                     size = 40
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -542,12 +579,12 @@ private fun TradeLogRowCard(
                         Text(
                             text = t.instrument,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = g.textPrimary
+                            color = g.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         SmallGlassChip(if (isLong) "BUY" else "SELL", if (isLong) g.profit else g.loss)
-                        SmallGlassChip(sessionBadge, g.accent)
                     }
-                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = buildString {
                             append(Formatters.dateTime(t.entryTimeMillis, timezone))
@@ -559,6 +596,19 @@ private fun TradeLogRowCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        SmallGlassChip(sessionBadge, g.accent)
+                        if (t.accountName.isNotBlank()) {
+                            SmallGlassChip(t.accountName, accountColor ?: g.accentSecondary)
+                        }
+                        if (t.preTradeAnalysis.isNotBlank() || t.postTradeReview.isNotBlank() || t.lessonsLearned.isNotBlank()) {
+                            SmallGlassChip("★ ${"%.1f".format(java.util.Locale.US, t.tradeRating)}", g.warning)
+                        }
+                    }
                 }
             }
 

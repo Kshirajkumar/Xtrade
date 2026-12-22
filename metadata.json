@@ -1,6 +1,6 @@
 {
-  "name": "GlassLedger",
-  "description": "Liquid Glass local-first trading journal, performance analytics suite, forex session alarms, PIN/biometric vault, and dual-engine AI coach (Gemini + OpenRouter).",
+  "name": "Xtrade",
+  "description": "Local-first multi-account trading journal, performance analytics suite, forex session alarms, PIN/biometric vault, and BYO Gemini/OpenRouter AI coach.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

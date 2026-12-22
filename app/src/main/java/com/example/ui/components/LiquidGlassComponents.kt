@@ -179,6 +179,11 @@ fun LiquidGlassBackground(
     }
 }
 
+fun contrastOn(background: Color): Color {
+    val lum = 0.2126f * background.red + 0.7152f * background.green + 0.0722f * background.blue
+    return if (lum > 0.56f) Color(0xFF0B1320) else Color.White
+}
+
 @Composable
 fun LiquidGlassCard(
     modifier: Modifier = Modifier,
@@ -194,12 +199,12 @@ fun LiquidGlassCard(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null) 0.982f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.72f),
+        targetValue = if (pressed && onClick != null) 0.984f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.74f),
         label = "glass_press"
     )
 
-    val scaledRadius = (cornerRadius.value * g.cornerScale).coerceIn(10f, 34f).dp
+    val scaledRadius = (cornerRadius.value * g.cornerScale).coerceIn(10f, 32f).dp
     val shape: Shape = RoundedCornerShape(scaledRadius)
     val baseFill = if (elevated) g.glassSurfaceElevated else g.glassSurface
     val finalPadding = contentPadding ?: if (g.compactDensity) {
@@ -211,35 +216,35 @@ fun LiquidGlassCard(
     val surfaceBrush = if (accentTint != null) {
         Brush.linearGradient(
             colors = listOf(
-                accentTint.copy(alpha = if (g.isDark) 0.22f else 0.18f),
+                accentTint.copy(alpha = if (g.isDark) 0.18f else 0.13f),
                 baseFill
             ),
             start = Offset.Zero,
-            end = Offset(600f, 600f)
+            end = Offset(620f, 620f)
         )
     } else {
         Brush.linearGradient(
             colors = listOf(
-                baseFill.copy(alpha = (baseFill.alpha + if (g.isDark) 0.05f else 0.08f).coerceAtMost(0.95f)),
+                baseFill.copy(alpha = (baseFill.alpha + if (g.isDark) 0.04f else 0.06f).coerceAtMost(0.97f)),
                 baseFill
             ),
             start = Offset.Zero,
-            end = Offset(0f, 500f)
+            end = Offset(0f, 520f)
         )
     }
 
     val borderBrush = if (g.specularRims) {
         Brush.linearGradient(
             colors = listOf(
-                g.rimTopLeft,
-                g.rimTopLeft.copy(alpha = g.rimTopLeft.alpha * 0.22f),
+                if (accentTint != null) accentTint.copy(alpha = if (g.isDark) 0.34f else 0.28f) else g.rimTopLeft,
+                g.borderSubtle,
                 g.rimBottomRight
             ),
             start = Offset.Zero,
-            end = Offset(500f, 500f)
+            end = Offset(520f, 520f)
         )
     } else {
-        Brush.linearGradient(listOf(g.divider, g.divider))
+        Brush.linearGradient(listOf(g.borderSubtle, g.borderSubtle))
     }
 
     val clickableMod = if (onClick != null) {
@@ -248,7 +253,7 @@ fun LiquidGlassCard(
             .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(color = g.accent.copy(alpha = 0.22f)),
+                indication = ripple(color = g.accent.copy(alpha = 0.20f)),
                 role = Role.Button
             ) {
                 if (g.hapticFeedback) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -263,10 +268,10 @@ fun LiquidGlassCard(
             .then(
                 if (!g.isDark) {
                     Modifier.shadow(
-                        elevation = if (elevated) 10.dp else 4.dp,
+                        elevation = if (elevated) 8.dp else 3.dp,
                         shape = shape,
-                        ambientColor = Color(0xFF0F172A).copy(alpha = 0.10f),
-                        spotColor = Color(0xFF0F172A).copy(alpha = 0.08f)
+                        ambientColor = g.textPrimary.copy(alpha = 0.08f),
+                        spotColor = g.textPrimary.copy(alpha = 0.06f)
                     )
                 } else {
                     Modifier
@@ -274,18 +279,18 @@ fun LiquidGlassCard(
             )
             .then(clickableMod)
             .background(surfaceBrush, shape)
-            .border(width = 1.dp, brush = borderBrush, shape = shape)
+            .border(width = 0.9.dp, brush = borderBrush, shape = shape)
             .drawBehind {
                 if (g.specularRims) {
-                    // Subtle iOS glass top specular sheen line
+                    // Restrained iOS top specular highlight for crisp legibility
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = if (g.isDark) 0.10f else 0.35f),
+                                Color.White.copy(alpha = if (g.isDark) 0.065f else 0.28f),
                                 Color.Transparent
                             ),
                             startY = 0f,
-                            endY = size.height * 0.28f
+                            endY = size.height * 0.22f
                         ),
                         cornerRadius = CornerRadius(scaledRadius.toPx(), scaledRadius.toPx())
                     )
@@ -312,14 +317,21 @@ fun LiquidGlassPill(
 ) {
     val g = GlassTheme.colors
     val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "pill_scale"
+    )
     val activeColor = tintColor ?: g.accent
     val bg by animateColorAsState(
-        targetValue = if (selected) activeColor.copy(alpha = if (g.isDark) 0.22f else 0.14f) else g.glassSurfaceSubtle,
+        targetValue = if (selected) activeColor.copy(alpha = if (g.isDark) 0.20f else 0.13f) else g.surfaceInset,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "pill_bg"
     )
     val borderCol by animateColorAsState(
-        targetValue = if (selected) activeColor.copy(alpha = 0.65f) else g.divider,
+        targetValue = if (selected) activeColor.copy(alpha = if (g.isDark) 0.65f else 0.55f) else g.borderSubtle,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "pill_border"
     )
@@ -328,11 +340,14 @@ fun LiquidGlassPill(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
+            .scale(scale)
             .heightIn(min = 36.dp)
             .clip(CircleShape)
             .background(bg, CircleShape)
-            .border(1.dp, borderCol, CircleShape)
+            .border(0.9.dp, borderCol, CircleShape)
             .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = activeColor.copy(alpha = 0.18f)),
                 role = Role.Tab,
                 onClick = {
                     if (g.hapticFeedback) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -381,14 +396,14 @@ fun LiquidGlassSwitch(
             !enabled -> g.divider
             checked -> g.accent
             g.isDark -> Color.White.copy(alpha = 0.16f)
-            else -> Color(0xFF0F172A).copy(alpha = 0.15f)
+            else -> g.textPrimary.copy(alpha = 0.14f)
         },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "switch_track"
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 22.dp else 2.dp,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
         label = "switch_thumb"
     )
 
@@ -417,7 +432,7 @@ fun LiquidGlassSwitch(
                 .background(trackColor)
                 .border(
                     width = 0.75.dp,
-                    color = if (checked) Color.White.copy(alpha = 0.40f) else g.rimTopLeft.copy(alpha = 0.25f),
+                    color = if (checked) Color.White.copy(alpha = 0.30f) else g.borderSubtle,
                     shape = CircleShape
                 ),
             contentAlignment = Alignment.CenterStart
@@ -449,23 +464,32 @@ fun LiquidGlassButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.97f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (pressed && enabled) 0.972f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.75f),
         label = "btn_scale"
     )
     val baseAccent = tintColor ?: g.accent
-    val shape = RoundedCornerShape(18.dp)
+    val endAccent = if (tintColor != null) {
+        // Subtle darker/richer shift on custom tints so buttons never clash with unrelated secondary accent
+        Color(
+            red = (baseAccent.red * 0.86f).coerceIn(0f, 1f),
+            green = (baseAccent.green * 0.86f).coerceIn(0f, 1f),
+            blue = (baseAccent.blue * 0.94f).coerceIn(0f, 1f),
+            alpha = baseAccent.alpha
+        )
+    } else {
+        g.accentSecondary
+    }
+    val shape = RoundedCornerShape(16.dp)
 
     val bgBrush = when {
-        !enabled -> Brush.horizontalGradient(listOf(g.divider, g.divider))
-        primary -> Brush.linearGradient(
-            listOf(baseAccent, g.accentSecondary)
-        )
-        else -> Brush.linearGradient(listOf(g.glassSurfaceElevated, g.glassSurface))
+        !enabled -> Brush.horizontalGradient(listOf(g.trackBg, g.trackBg))
+        primary -> Brush.linearGradient(listOf(baseAccent, endAccent))
+        else -> Brush.linearGradient(listOf(g.glassSurfaceElevated, g.surfaceSolid))
     }
     val textColor = when {
         !enabled -> g.textTertiary
-        primary -> Color.White
+        primary -> contrastOn(baseAccent)
         else -> g.textPrimary
     }
 
@@ -476,14 +500,18 @@ fun LiquidGlassButton(
             .clip(shape)
             .background(bgBrush, shape)
             .border(
-                width = 1.dp,
-                color = if (primary) Color.White.copy(alpha = 0.35f) else g.rimTopLeft.copy(alpha = 0.4f),
+                width = 0.9.dp,
+                color = when {
+                    !enabled -> g.borderSubtle
+                    primary -> Color.White.copy(alpha = 0.24f)
+                    else -> g.borderSubtle
+                },
                 shape = shape
             )
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
-                indication = ripple(color = Color.White.copy(alpha = 0.3f)),
+                indication = ripple(color = if (primary) textColor.copy(alpha = 0.25f) else g.accent.copy(alpha = 0.16f)),
                 role = Role.Button
             ) {
                 if (g.hapticFeedback) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -528,9 +556,9 @@ fun <T> LiquidGlassSegmentedControl(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(g.glassSurfaceSubtle)
-            .border(1.dp, g.divider, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(15.dp))
+            .background(g.surfaceInset)
+            .border(0.9.dp, g.borderSubtle, RoundedCornerShape(15.dp))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -538,22 +566,28 @@ fun <T> LiquidGlassSegmentedControl(
             val selected = option == selectedOption
             val bg by animateColorAsState(
                 targetValue = if (selected) {
-                    if (g.isDark) Color.White.copy(alpha = 0.16f) else Color.White
+                    if (g.isDark) g.glassSurfaceElevated else g.surfaceSolid
                 } else Color.Transparent,
                 animationSpec = spring(stiffness = Spring.StiffnessMedium),
                 label = "seg_bg"
+            )
+            val borderCol by animateColorAsState(
+                targetValue = if (selected) g.borderSubtle else Color.Transparent,
+                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                label = "seg_border"
             )
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
                     .heightIn(min = 36.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(11.dp))
                     .then(
-                        if (selected && !g.isDark) Modifier.shadow(2.dp, RoundedCornerShape(12.dp))
+                        if (selected && !g.isDark) Modifier.shadow(2.dp, RoundedCornerShape(11.dp), ambientColor = g.textPrimary.copy(alpha = 0.08f))
                         else Modifier
                     )
                     .background(bg)
+                    .border(0.75.dp, borderCol, RoundedCornerShape(11.dp))
                     .clickable(role = Role.Tab) {
                         if (g.hapticFeedback) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelect(option)

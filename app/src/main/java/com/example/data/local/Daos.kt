@@ -44,6 +44,12 @@ interface TradeDao {
     @Query("DELETE FROM trades")
     suspend fun deleteAllTrades()
 
+    @Query("UPDATE trades SET accountName = :name WHERE accountId = :accountId")
+    suspend fun updateAccountNameForTrades(accountId: Long, name: String)
+
+    @Query("UPDATE trades SET accountId = NULL, accountName = '' WHERE accountId = :accountId")
+    suspend fun clearAccountReferenceForTrades(accountId: Long)
+
     @Query("SELECT * FROM trade_images WHERE tradeId = :tradeId ORDER BY displayOrder ASC")
     suspend fun getImagesForTrade(tradeId: Long): List<TradeImageEntity>
 
@@ -163,4 +169,34 @@ interface CoachDao {
 
     @Query("DELETE FROM cached_models WHERE provider = :provider")
     suspend fun clearCachedModels(provider: String)
+}
+
+@Dao
+interface AccountDao {
+    @Query("SELECT * FROM accounts ORDER BY isArchived ASC, isDefault DESC, createdAtMillis ASC")
+    fun observeAll(): Flow<List<AccountEntity>>
+
+    @Query("SELECT * FROM accounts ORDER BY isArchived ASC, isDefault DESC, createdAtMillis ASC")
+    suspend fun getAllSnapshot(): List<AccountEntity>
+
+    @Query("SELECT * FROM accounts WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): AccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(account: AccountEntity): Long
+
+    @Update
+    suspend fun update(account: AccountEntity)
+
+    @Query("UPDATE accounts SET isDefault = 0")
+    suspend fun clearDefaultFlag()
+
+    @Query("UPDATE accounts SET isDefault = 1 WHERE id = :id")
+    suspend fun setDefaultById(id: Long)
+
+    @Query("DELETE FROM accounts WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM accounts")
+    suspend fun deleteAll()
 }

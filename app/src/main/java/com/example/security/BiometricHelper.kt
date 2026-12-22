@@ -29,7 +29,7 @@ object BiometricHelper {
 
     fun promptUnlock(
         activity: FragmentActivity,
-        title: String = "Unlock GlassLedger",
+        title: String = "Unlock Xtrade",
         subtitle: String = "Use fingerprint or face recognition to open your vault",
         negativeButtonText: String = "Use PIN",
         onSuccess: () -> Unit,
